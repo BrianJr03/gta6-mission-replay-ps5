@@ -36,7 +36,7 @@ It is a small, standalone option: only mission replay and a few helpers, without
 | The same with the partner coming along | only tested in a simulated game |
 | Bring my car to me, Give me a car | only tested in a simulated game |
 | The menu in the game, started from the one file | works |
-| Switching to Jason or Lucia for a mission | only tested in a simulated game |
+| Switching to Jason or Lucia for a mission | works |
 
 `make test` plays all 102 replayable missions through in that simulated game.
 
