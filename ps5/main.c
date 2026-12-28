@@ -38,7 +38,7 @@
 #include "text.h"
 #include "web.h"
 
-#define VERSION "11"
+#define VERSION "12"
 #define LOG_DIR "/data/mission-replay"
 #define LOG_PATH LOG_DIR "/replay.log"
 #define OLD_LOG_PATH LOG_DIR "/replay-before.log"

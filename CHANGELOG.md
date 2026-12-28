@@ -1,5 +1,9 @@
 # Changelog
 
+## 12
+
+- Says so when the loaded save was made in the middle of a mission: load your manual save then.
+
 ## 11
 
 - The missions are listed by chapter, in the menu and on the web page.

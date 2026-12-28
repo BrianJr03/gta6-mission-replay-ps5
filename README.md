@@ -53,6 +53,8 @@ It is a small, standalone option: only mission replay and a few helpers, without
 
 Don't save by hand between 3 and 5. **Cancel** on the page puts everything back while the mission has not started.
 If the PS5 or the program stops in the middle, start it again with the same save loaded: it puts back what was open.
+A save made in the middle of a mission still has that mission running, and nothing can be replayed in it. You get a message
+about that after loading: load your manual save then.
 
 ## Only with Payload Manager
 

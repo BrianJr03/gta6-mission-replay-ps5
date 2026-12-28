@@ -40,6 +40,8 @@
 #define MISSIONS_MAX 152
 #define BESIDE_M 10.0f                      /* the other one is brought from further away before a switch */
 #define BESIDE_AHEAD_M 1.0f
+#define LOADED_MS 15000                     /* after a load, a mission the save was made in shows by then */
+#define LOADED_CHECK_MS 1000
 #define SWITCH_MS 15000                     /* for the game to go on as the other one */
 #define SWITCHED_MS 1500                    /* and to settle after that */
 
@@ -71,6 +73,8 @@ static float g_place[3];                    /* where the mission starts, as far 
 static int g_icon_tried;
 static uint64_t g_doors_next;               /* in time of this phase */
 static float g_waypoint[3];                 /* the one we set, 0 0 without one */
+static uint64_t g_loaded_until, g_loaded_next; /* looking for a mission that came with the save */
+static uint64_t g_replay_base;               /* the run of the game that the replay was started in */
 static int g_auto = -1;                     /* the player's choice, -1: not read yet */
 static uint64_t g_switched;                 /* when, in time of this phase, the right one was first seen */
 
@@ -410,6 +414,8 @@ session_begin(void) {
   g_phase = PHASE_IDLE;
   g_again = 0;
   g_tick = 0;
+  g_loaded_until = clock_ms() + LOADED_MS;
+  g_loaded_next = 0;
   if (journal_load(&g_j, sizeof(g_j)) != 0) {
     return;
   }
@@ -433,9 +439,41 @@ session_begin(void) {
   find_place();
   g_icon_tried = 0;
   if (is_running(g_info) == 1) {
-    enter(PHASE_PLAYING, "Being played.");
+    char text[sizeof(g_text)];
+    g_loaded_until = 0;
+    text_set(text, sizeof(text), "%s is still running in this save, from a replay. Finish or quit it, or load your manual save.",
+             g_info->title);
+    enter(PHASE_PLAYING, text);
+    if (g_replay_base != g_base) {          /* not when the game only goes back to a checkpoint */
+      notify("Mission Replay: %s", text);
+    }
   } else {
     restore("An earlier replay was put back.");
+  }
+}
+
+/* A save can be made in the middle of a mission, also of another menu's replay. The game says that it is still played then,
+ * and nothing can be replayed. That looks like a fault of this program, so the player is told. */
+static void
+look_at_loaded(void) {
+  uint64_t now = clock_ms();
+  char text[sizeof(g_text)];
+  if (now < g_loaded_next) {
+    return;
+  }
+  g_loaded_next = now + LOADED_CHECK_MS;
+  for (int i = 0; i < g_mission_count; i++) {
+    if (is_running(&g_missions[i]) == 1) {
+      g_loaded_until = 0;
+      text_set(text, sizeof(text), "%s is still running in this save. If you didn't just start it, load your manual save.",
+               g_missions[i].title);
+      text_set(g_text, sizeof(g_text), "%s", text);
+      notify("Mission Replay: %s", text);
+      return;
+    }
+  }
+  if (now >= g_loaded_until) {
+    g_loaded_until = 0;
   }
 }
 
@@ -468,7 +506,7 @@ prepare(int *other) {
     }
     if (running) {
       log_text("  %s is being played", g_missions[i].title);
-      set_error("Finish or quit the mission you are in first (%s).", g_missions[i].title);
+      set_error("Finish or quit the mission you are in first (%s). Not in it? Then load your manual save.", g_missions[i].title);
       return -1;
     }
   }
@@ -526,6 +564,7 @@ open_mission(void) {
     set_error("The file that keeps track of the changes could not be written, so nothing was changed.");
     return -1;
   }
+  g_replay_base = g_base;
   g_at = g_again = g_icon_tried = 0;
   memset(g_waypoint, 0, sizeof(g_waypoint));
   g_noted = 0;
@@ -868,8 +907,12 @@ session_tick(void) {
   doors_tick();
   car_tick();
   if (g_phase == PHASE_IDLE) {
+    if (g_loaded_until) {
+      look_at_loaded();
+    }
     return;
   }
+  g_loaded_until = 0;
   g_wait += passed;
   if (g_phase == PHASE_PLAYING) {
     tick_playing(passed);

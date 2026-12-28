@@ -547,6 +547,17 @@ static void check_menu(void) {
   puts("ok  the menu in the game: list, replay, cancel, help, answers, an old request, another menu's address");
 }
 
+/* A save made in the middle of a mission. */
+static void check_loaded(void) {
+  start_game(); g_last_note[0] = 0; for (int i = 0; i < 200; i++) { sleep_ms(100); session_tick(); }
+  assert(!g_last_note[0]);
+  uint64_t was = start_game(); want(g_plain); play(0); g_last_note[0] = 0; session_begin(); assert(session_phase() == PHASE_PLAYING && !g_last_note[0]);   /* a checkpoint */
+  g_disk_len = 0; session_begin(); assert(session_phase() == PHASE_IDLE); sleep_ms(200); session_tick();       /* as another menu's replay: nothing on disk */
+  assert(strstr(g_last_note, g_plain->title) && strstr(g_last_note, "load your manual save") && strstr(session_text(), "still running in this save")); g_last_note[0] = 0;
+  assert(session_start(g_hub->key) == -1 && strstr(last_error(), "Not in it?")); for (int i = 0; i < 20; i++) { sleep_ms(100); session_tick(); } assert(!g_last_note[0]); (void)was;
+  puts("ok  a save from the middle of a mission: said once; none in one: nothing said");
+}
+
 /* Played as Jason, wanted as Lucia. */
 static void check_switch(void) {
   uint64_t was = start_game(); float a[3];
@@ -601,6 +612,7 @@ int main(int argc, char **argv) {
   was = start_game(); g_no_marker = 1; want(g_plain); run_until(PHASE_READY, 100); g_no_marker = 0; assert(run_until(PHASE_READY, 20)); sleep_ms(200); assert(!g_our_icon); play(1); back(was, "the marker comes late");
   was = start_game(); want(g_hub); play(1); back(was, "a marker on another node");
   check_switch();
+  check_loaded();
 
   was = start_game(); MEM8(contact_state(0x9E3779B1u) + 0x12) = 1; sleep_ms(200); was = story(); want(g_contact); assert(run_until(PHASE_READY, 20)); assert(!MEM8(contact_state(0x9E3779B1u) + 0x12));
   play(1); back(was, "a contact who was not available");
