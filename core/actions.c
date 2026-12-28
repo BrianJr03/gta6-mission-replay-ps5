@@ -33,6 +33,11 @@ action_do(uint32_t what, uint32_t key, const char **said) {
     *said = asked ? last_error() : session_text();
     return asked ? -1 : 0;
   }
+  if (what == MENU_AUTO_SWITCH) {
+    asked = session_set_auto_switch(key != 0);
+    *said = asked ? last_error() : key ? "A replay now switches to Jason or Lucia for you." : "You switch between Jason and Lucia yourself now.";
+    return asked;
+  }
   if (!stub_alive()) {
     *said = PAUSED;
     return -1;

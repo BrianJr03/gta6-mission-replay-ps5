@@ -14,6 +14,7 @@ typedef enum {
   PHASE_PLAYING,
   PHASE_RESTORING,
   PHASE_WATCHING,           /* put back; the game may still bring an older state in */
+  PHASE_SWITCHING,          /* before any change: from Jason to Lucia, or the other way */
 } Phase;
 
 /* When the world is there, before anything else: takes up a replay that an earlier run left. */
@@ -24,6 +25,11 @@ int session_start(uint32_t key);
 int session_cancel(void);
 /* Call about ten times a second while the world is there. */
 void session_tick(void);
+
+/* Whether a replay switches to Jason or Lucia by itself when the mission needs that one. */
+int session_auto_switch(void);
+/* 0, or -1 with last_error(). */
+int session_set_auto_switch(int on);
 
 Phase session_phase(void);
 const MissionInfo *session_mission(void);   /* NULL when idle */

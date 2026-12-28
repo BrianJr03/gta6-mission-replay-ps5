@@ -38,6 +38,10 @@
 #define DOORS_PLAYING_MS 60000
 #define SAME_PLACE_M 20.0f
 #define MISSIONS_MAX 152
+#define BESIDE_M 10.0f                      /* the other one is brought from further away before a switch */
+#define BESIDE_AHEAD_M 1.0f
+#define SWITCH_MS 15000                     /* for the game to go on as the other one */
+#define SWITCHED_MS 1500                    /* and to settle after that */
 
 typedef enum { STEP_CONTENT, STEP_NODE, STEP_CONTACT, STEP_CLEAR } StepKind;
 typedef struct {
@@ -67,6 +71,8 @@ static float g_place[3];                    /* where the mission starts, as far 
 static int g_icon_tried;
 static uint64_t g_doors_next;               /* in time of this phase */
 static float g_waypoint[3];                 /* the one we set, 0 0 without one */
+static int g_auto = -1;                     /* the player's choice, -1: not read yet */
+static uint64_t g_switched;                 /* when, in time of this phase, the right one was first seen */
 
 static const MissionInfo *
 find_mission(uint32_t key) {
@@ -104,6 +110,24 @@ enter(Phase phase, const char *text) {
   g_doors_next = 0;
   text_set(g_text, sizeof(g_text), "%s", text);
   log_text("phase %d: %s", (int)phase, text);
+}
+
+int
+session_auto_switch(void) {
+  if (g_auto < 0) {
+    g_auto = auto_switch_load() != 0;
+  }
+  return g_auto;
+}
+
+int
+session_set_auto_switch(int on) {
+  g_auto = on != 0;
+  if (auto_switch_save(g_auto) != 0) {
+    set_error("The choice could not be saved. It counts until Mission Replay is started again.");
+    return -1;
+  }
+  return 0;
 }
 
 Phase
@@ -430,11 +454,13 @@ who_is_played(uint32_t *id) {
   return 0;
 }
 
-/* Everything that can say no, before anything is changed; leaves the steps in the journal. */
+/* Everything that can say no, before anything is changed; leaves the steps in the journal. *other: it was looked at as if
+ * the other one of the two were played, who has to be first. */
 static int
-prepare(void) {
+prepare(int *other) {
   Blocker found[MAX_BLOCKERS];
   uint32_t player, flags;
+  *other = 0;
   for (int i = 0; i < g_mission_count; i++) {
     int running = is_running(&g_missions[i]);
     if (running < 0) {
@@ -457,8 +483,12 @@ prepare(void) {
     return -1;
   }
   if (g_info->character[0] && player && strcmp(character_name(player), g_info->character) != 0) {
-    set_error("This mission is played as %s. Switch to %s, then try again.", g_info->character, g_info->character);
-    return -1;
+    if (!session_auto_switch()) {
+      set_error("This mission is played as %s. Switch to %s, then try again.", g_info->character, g_info->character);
+      return -1;
+    }
+    *other = 1;
+    player = player == JASON ? LUCIA : JASON;
   }
   int n = conditions_blockers(g_info->id_hash, player, found, MAX_BLOCKERS);
   if (n < 0 || flags_of(g_info->key, &flags) != 1) {
@@ -489,8 +519,112 @@ prepare(void) {
   return bad || look_at_story(&g_j.done_records, g_j.done) != 0 ? -1 : 0;
 }
 
+/* Everything has been looked at: from here on the story is changed. */
+static int
+open_mission(void) {
+  if (journal_save(&g_j, sizeof(g_j)) != 0) {
+    set_error("The file that keeps track of the changes could not be written, so nothing was changed.");
+    return -1;
+  }
+  g_at = g_again = g_icon_tried = 0;
+  memset(g_waypoint, 0, sizeof(g_waypoint));
+  g_noted = 0;
+  find_place();
+  enter(PHASE_OPENING, "Opening the mission.");
+  return 0;
+}
+
+/* Asks the game to go on as the other one, brought here first when they are far: around them the world is not there. */
+static int
+switch_over(void) {
+  uint64_t body[2] = {0, 0};
+  float at[3] = {0, 0, 0}, me[3], beside[3];
+  char text[120];
+  int found, took = 0;
+  int asked = game_partner(body, at, &found);
+  if (asked == 0 && !found) {
+    game_log_switch();
+    set_error("%s is not around right now, so I can't switch for you. Switch to %s in the game, then try again.",
+              g_info->character, g_info->character);
+    return -1;
+  }
+  if (asked == 0 && engine_player(me) != 0) {
+    return -1;
+  }
+  if (asked == 0) {
+    float x = at[0] - me[0], y = at[1] - me[1], z = at[2] - me[2], far = sqrtf(x * x + y * y + z * z);
+    log_text("  %s is %.0f m away, at %.1f %.1f %.1f", g_info->character, (double)far, (double)at[0], (double)at[1], (double)at[2]);
+    if (!(far < BESIDE_M)) {
+      if (engine_ahead(BESIDE_AHEAD_M, me, beside) != 0) {
+        return -1;
+      }
+      asked = game_move_body(body, beside);
+    }
+  }
+  if (asked == 0) {
+    asked = game_play_as(body, &took);
+    log_text("  switch to %s: %d, %s", g_info->character, asked, took ? "taken" : "not taken");
+  }
+  if (asked > 0) {
+    set_error("The game is paused. Go back into the game, then try again.");
+    return -1;
+  }
+  if (asked == 0 && !took) {
+    set_error("The game does not switch to %s right now. Try again in a moment, on foot and away from trouble.", g_info->character);
+    return -1;
+  }
+  if (asked) {
+    return -1;
+  }
+  text_set(text, sizeof(text), "Switching to %s, then the mission opens.", g_info->character);
+  g_switched = 0;
+  enter(PHASE_SWITCHING, text);
+  return 0;
+}
+
+/* The menu has had its answer already, so this goes on the screen as well. */
+static void
+not_started(void) {
+  char text[sizeof(g_text)];
+  text_set(text, sizeof(text), "%s", last_error());
+  log_text("not started: %s", text);
+  enter(PHASE_IDLE, text);
+  notify("Mission Replay: %s", text);
+}
+
+static void
+tick_switching(void) {
+  uint32_t player = 0;
+  int other;
+  g_next = clock_ms() + CHECK_MS;
+  if (who_is_played(&player) != 0) {
+    player = 0;
+  }
+  const char *name = player ? character_name(player) : NULL;
+  int right = name && strcmp(name, g_info->character) == 0;
+  /* The game's word on its own switches was not seen on a console yet: it can't hold this up for good. */
+  if (!right || (g_wait <= SWITCH_MS && game_switching())) {
+    g_switched = 0;
+    if (g_wait > SWITCH_MS) {
+      set_error("The switch to %s did not work, and nothing was changed. Switch in the game, then try again.", g_info->character);
+      not_started();
+    }
+    return;
+  }
+  if (!g_switched) {
+    g_switched = g_wait ? g_wait : 1;
+  }
+  if (g_wait - g_switched < SWITCHED_MS) {
+    return;
+  }
+  if (prepare(&other) != 0 || open_mission() != 0) {
+    not_started();
+  }
+}
+
 int
 session_start(uint32_t key) {
+  int other;
   if (g_phase != PHASE_IDLE) {
     set_error("A replay is on already. Finish or cancel it first.");
     return -1;
@@ -505,19 +639,10 @@ session_start(uint32_t key) {
     return -1;
   }
   log_text("replay %08x %s", key, g_info->title);
-  if (prepare() != 0) {
+  if (prepare(&other) != 0 || (other ? switch_over() : open_mission()) != 0) {
     log_text("not started: %s", last_error());
     return -1;
   }
-  if (journal_save(&g_j, sizeof(g_j)) != 0) {
-    set_error("The file that keeps track of the changes could not be written, so nothing was changed.");
-    return -1;
-  }
-  g_at = g_again = g_icon_tried = 0;
-  memset(g_waypoint, 0, sizeof(g_waypoint));
-  g_noted = 0;
-  find_place();
-  enter(PHASE_OPENING, "Opening the mission.");
   return 0;
 }
 
@@ -526,6 +651,9 @@ session_cancel(void) {
   if (g_phase == PHASE_PLAYING) {
     set_error("Quit the mission in the game first. The story is put back by itself then.");
     return -1;
+  }
+  if (g_phase == PHASE_SWITCHING) {
+    enter(PHASE_IDLE, "Replay canceled. Nothing in your story was changed.");
   }
   if (g_phase == PHASE_OPENING || g_phase == PHASE_WAITING || g_phase == PHASE_READY) {
     restore("Replay canceled. Your story progress is back as it was.");
@@ -756,6 +884,7 @@ session_tick(void) {
   case PHASE_READY: tick_offered(); break;
   case PHASE_RESTORING: tick_restoring(); break;
   case PHASE_WATCHING: tick_watching(); break;
+  case PHASE_SWITCHING: tick_switching(); break;
   default: break;
   }
 }

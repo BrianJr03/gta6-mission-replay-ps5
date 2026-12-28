@@ -91,11 +91,12 @@ add_string(char *out, size_t cap, const char *text) {
 
 static void
 answer_state(int s, const WebState *state) {
-  static const char *const NAMES[] = {"idle", "opening", "waiting", "ready", "playing", "restoring", "watching"};
+  static const char *const NAMES[] = {"idle", "opening", "waiting", "ready", "playing", "restoring", "watching", "switching"};
   size_t cap = sizeof(g_body);
   const MissionInfo *now = state->world ? session_mission() : NULL;
-  text_set(g_body, cap, "{\"world\":%s,\"alive\":%s,\"phase\":\"%s\",\"text\":", state->world ? "true" : "false",
-           state->world && stub_alive() ? "true" : "false", state->world ? NAMES[session_phase()] : "idle");
+  text_set(g_body, cap, "{\"world\":%s,\"alive\":%s,\"auto\":%s,\"phase\":\"%s\",\"text\":", state->world ? "true" : "false",
+           state->world && stub_alive() ? "true" : "false", session_auto_switch() ? "true" : "false",
+           state->world ? NAMES[session_phase()] : "idle");
   add_string(g_body, cap, state->world ? session_text() : state->text);
   text_add(g_body, cap, ",\"mission\":");
   add_string(g_body, cap, now ? now->title : "");
@@ -107,8 +108,8 @@ answer_state(int s, const WebState *state) {
     if (session_offered(m) != 1) {
       continue;
     }
-    text_add(g_body, cap, "%s{\"key\":\"%08x\",\"who\":\"%s\",\"area\":%s,\"title\":", listed++ ? "," : "", m->key, m->character,
-             session_needs_area(m) ? "true" : "false");
+    text_add(g_body, cap, "%s{\"key\":\"%08x\",\"who\":\"%s\",\"area\":%s,\"chapter\":%d,\"title\":", listed++ ? "," : "", m->key, m->character,
+             session_needs_area(m) ? "true" : "false", m->chapter);
     add_string(g_body, cap, m->title);
     text_add(g_body, cap, "}");
   }
@@ -135,6 +136,10 @@ asked_for(const char *path, uint32_t *key) {
   if (strncmp(path, "/replay/", 8) == 0) {
     *key = (uint32_t)strtoul(path + 8, NULL, 16);
     return MENU_REPLAY;
+  }
+  if (strcmp(path, "/switch/on") == 0 || strcmp(path, "/switch/off") == 0) {
+    *key = path[9] == 'n';
+    return MENU_AUTO_SWITCH;
   }
   for (size_t i = 0; i < sizeof(BUTTONS) / sizeof(BUTTONS[0]); i++) {
     if (strcmp(path, BUTTONS[i].path) == 0) {

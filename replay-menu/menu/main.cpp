@@ -17,6 +17,10 @@ constexpr Item items[] = {
     Action("Cancel the replay", cancelReplay)
         .about("Ends the replay that is open and puts your story back as it was")
         .icon(icons::cross),
+    Toggle("Switch character for me", switchesForYou)
+        .onChange(setSwitchesForYou)
+        .about("A mission for Lucia while you are Jason, or the other way: switches first, then opens it")
+        .icon(icons::people),
     Section("When you are stuck"),
     Action("Unlock doors near me", unlockDoors)
         .about("Takes the lock off the doors around you, also those the story keeps shut")

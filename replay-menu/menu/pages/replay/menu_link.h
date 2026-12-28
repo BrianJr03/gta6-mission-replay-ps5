@@ -11,12 +11,13 @@
 #define MENU_TITLE 48
 #define MENU_TEXT 256
 
-enum { MENU_REPLAY = 1, MENU_CANCEL, MENU_DOORS, MENU_STEP, MENU_PARTNER, MENU_CAR };
+enum { MENU_REPLAY = 1, MENU_CANCEL, MENU_DOORS, MENU_STEP, MENU_PARTNER, MENU_CAR, MENU_AUTO_SWITCH };   /* the last: key 1 for on, 0 for off */
 enum { MENU_WHO_EITHER, MENU_WHO_JASON, MENU_WHO_LUCIA };
 
 struct menu_mission {
   uint32_t key;
-  uint8_t who, area, unused[2];             /* area: the game offers it only to someone already there */
+  uint8_t who, area;                        /* area: the game offers it only to someone already there */
+  uint8_t chapter, unused;                  /* chapter: 1 to 5, 0 when it is in none */
   char title[MENU_TITLE];
 };
 
@@ -30,7 +31,7 @@ struct menu_link {
   uint32_t beat;                            /* goes on while the program runs */
   uint32_t world, phase;                    /* world: missions can be replayed; phase: as in session.h */
   uint32_t list, count;                     /* list: another number for every new list, 0 while it is being written */
-  uint32_t unused2;
+  uint32_t auto_switch;                     /* a replay switches to Jason or Lucia by itself */
   char state[MENU_TEXT];                    /* what goes on, for the player */
   char answer[MENU_TEXT];
   char mission[MENU_TITLE];                 /* the one that is replayed, or "" */

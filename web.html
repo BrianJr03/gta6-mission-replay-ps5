@@ -27,6 +27,9 @@ ul { list-style: none; margin: 8px 0 0; padding: 0; }
 li { display: flex; gap: 12px; align-items: center; padding: 10px 2px; border-bottom: 1px solid var(--line); }
 li div { flex: 1; min-width: 0; }
 small { display: block; color: var(--soft); }
+h2 { font-size: 17px; margin: 24px 2px 0; }
+label { display: flex; gap: 10px; align-items: center; min-height: 44px; }
+label input { width: 20px; height: 20px; accent-color: var(--go); }
 li button { color: var(--go); font-weight: 650; }
 footer { margin-top: 28px; display: flex; gap: 16px; align-items: center; color: var(--soft); }
 a { color: inherit; }
@@ -45,11 +48,13 @@ a { color: inherit; }
 <div id="pick" hidden>
 <p class="save">Save your game by hand before a replay, and don't save again until this page says your story progress is back.</p>
 <input id="find" type="search" placeholder="Find a mission" aria-label="Find a mission">
-<ul id="list"></ul>
+<label><input id="auto" type="checkbox"> Switch to Jason or Lucia for me when a mission needs it</label>
+<div id="list"></div>
 </div>
 <footer><a href="/log">Log</a><button id="stop">Stop Mission Replay</button></footer>
 </main>
 <script>
+const CHAPTERS = ["Other", "Chapter 1: Just Like Paradise", "Chapter 2: Paradise Lost", "Chapter 3: Tits Ass Drug Money", "Chapter 4: Vice City, Baby", "Chapter 5: Top of the World, Ma"];
 const $ = id => document.getElementById(id);
 let shown = "", busy = false, hold = 0, stopped = false;
 function say(text) { $("say").textContent = text; }
@@ -59,7 +64,7 @@ async function send(path) {
   try {
     const got = await (await fetch(path, {method: "POST", headers: {"X-Mission-Replay": "1"}})).json();
     say(got.text);
-    hold = got.ok && !["/doors", "/step", "/partner", "/car"].includes(path) ? 0 : Date.now() + 8000;
+    hold = got.ok && !["/doors", "/step", "/partner", "/car", "/switch/on", "/switch/off"].includes(path) ? 0 : Date.now() + 8000;
     if (got.ok && path === "/stop") { stopped = true; $("pick").hidden = true; $("stop").disabled = true; }
   } catch (e) { say("The PS5 did not answer. Try again."); }
   busy = false;
@@ -67,7 +72,7 @@ async function send(path) {
 }
 function draw(missions) {
   const want = $("find").value.trim().toLowerCase();
-  const rows = missions.filter(m => m.title.toLowerCase().includes(want)).map(m => {
+  const row = m => {
     const li = document.createElement("li"), div = document.createElement("div"), b = document.createElement("button");
     const notes = [m.who ? "Play as " + m.who : "If it gets stuck, try it as the other character", m.area && "you have to go to the place yourself"].filter(Boolean).join(", ");
     div.textContent = m.title;
@@ -77,16 +82,26 @@ function draw(missions) {
     b.onclick = () => send("/replay/" + m.key);
     li.append(div, b);
     return li;
-  });
-  if (!rows.length) {
-    const li = document.createElement("li");
-    li.textContent = missions.length ? "No finished mission has that name." : "No finished missions in this story yet.";
-    rows.push(li);
+  };
+  const found = missions.filter(m => m.title.toLowerCase().includes(want)), parts = [];
+  for (const chapter of [1, 2, 3, 4, 5, 0]) {
+    const rows = found.filter(m => m.chapter === chapter).map(row);
+    if (!rows.length) continue;
+    const h2 = document.createElement("h2"), ul = document.createElement("ul");
+    h2.textContent = CHAPTERS[chapter];
+    ul.append(...rows);
+    parts.push(h2, ul);
   }
-  $("list").replaceChildren(...rows);
+  if (!parts.length) {
+    const p = document.createElement("p");
+    p.textContent = missions.length ? "No finished mission has that name." : "No finished missions in this story yet.";
+    parts.push(p);
+  }
+  $("list").replaceChildren(...parts);
 }
 let missions = [];
 $("find").oninput = () => draw(missions);
+$("auto").onchange = () => send("/switch/" + ($("auto").checked ? "on" : "off"));
 $("cancel").onclick = () => send("/cancel");
 $("doors").onclick = () => send("/doors");
 $("step").onclick = () => send("/step");
@@ -101,7 +116,8 @@ async function look() {
         const idle = s.phase === "idle";
         if (Date.now() > hold) say(s.world && !s.alive ? "The game is paused. Go back into the game to go on." : s.text);
         $("name").textContent = s.mission;
-        $("cancel").hidden = !["opening", "waiting", "ready"].includes(s.phase);
+        $("auto").checked = s.auto;
+        $("cancel").hidden = !["switching", "opening", "waiting", "ready"].includes(s.phase);
         $("pick").hidden = !s.world || !idle;
         $("help").hidden = !s.world;
         const now = JSON.stringify(s.missions);

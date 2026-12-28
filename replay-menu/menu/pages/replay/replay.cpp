@@ -23,7 +23,6 @@ bool everSeen;
 
 bool isWaiting; /* for an answer */
 
-
 /* It stands still while it does something for us, such as loading a car. */
 bool isRunning() {
     const uint64_t patience = (isWaiting ? 60 : 5) * second;
@@ -91,7 +90,7 @@ void watchAnswer() {
 
 /* In the order of Phase in the program's session.h. */
 constexpr const char *phaseNames[] = {
-    "Ready", "Opening it", "Coming up", "Go to the marker", "Playing", "Putting back", "Checking",
+    "Ready", "Opening it", "Coming up", "Go to the marker", "Playing", "Putting back", "Checking", "Switching",
 };
 
 void updateState() {
@@ -99,6 +98,9 @@ void updateState() {
         TextWriter(replayStateText, MENU_TEXT).append(notRunning);
     } else {
         copyText(replayStateText, MENU_TEXT, link.state, textLength(link.state));
+        if (!isWaiting) {
+            switchesForYou = load(link.auto_switch) != 0;
+        }
     }
 }
 
@@ -108,6 +110,14 @@ menu_mission missions[MENU_MISSIONS];
 char notes[MENU_MISSIONS][120];
 Item rows[MENU_MISSIONS];
 int32_t missionCount;
+
+constexpr int32_t chapterCount = 6; /* the last is for what is in none */
+constexpr const char *chapterNames[chapterCount] = {
+    "Chapter 1: Just Like Paradise", "Chapter 2: Paradise Lost",        "Chapter 3: Tits Ass Drug Money",
+    "Chapter 4: Vice City, Baby",    "Chapter 5: Top of the World, Ma", "Other",
+};
+Page chapterPages[chapterCount];
+Item chapterRows[chapterCount];
 uint32_t missionList; /* the number of the list in `missions` */
 
 void startReplay(const Item &item) {
@@ -117,7 +127,7 @@ void startReplay(const Item &item) {
 Item rowOf(const menu_mission &mission, char (&note)[120]) {
     TextWriter out(note);
     if (mission.who != MENU_WHO_EITHER) {
-        out.append("Play as ", mission.who == MENU_WHO_JASON ? "Jason" : "Lucia", " to start it. ");
+        out.append("Played as ", mission.who == MENU_WHO_JASON ? "Jason" : "Lucia", ". ");
     }
     if (mission.area != 0) {
         out.append("Its marker comes only when you are near its place. ");
@@ -129,16 +139,35 @@ Item rowOf(const menu_mission &mission, char (&note)[120]) {
     return Action(mission.title, startReplay).with(&mission).about(note).icon(icon);
 }
 
+int32_t chapterOf(const menu_mission &mission) {
+    return mission.chapter >= 1 && mission.chapter < chapterCount ? mission.chapter - 1 : chapterCount - 1;
+}
+
 void showRows() {
     if (missionCount == 0) {
-        rows[0] = Info("No missions to show yet", [](TextWriter & /*out*/) {}).about(replayStateText);
-        missionsPage.items = {rows, 1};
+        chapterRows[0] = Info("No missions to show yet", [](TextWriter & /*out*/) {}).about(replayStateText);
+        missionsPage.items = {chapterRows, 1};
         return;
     }
-    for (int32_t i = 0; i < missionCount; i++) {
-        rows[i] = rowOf(missions[i], notes[i]);
+    int32_t used = 0;
+    int32_t chapters = 0;
+    for (int32_t chapter = 0; chapter < chapterCount; chapter++) {
+        const int32_t first = used;
+        for (int32_t i = 0; i < missionCount; i++) {
+            if (chapterOf(missions[i]) == chapter) {
+                rows[used] = rowOf(missions[i], notes[i]);
+                used++;
+            }
+        }
+        Page &page = chapterPages[chapter];
+        page.title = chapterNames[chapter];
+        page.items = {rows + first, used - first};
+        if (used > first) {
+            chapterRows[chapters] = Submenu(chapterNames[chapter], page).icon(icons::raceFlag);
+            chapters++;
+        }
     }
-    missionsPage.items = {rows, missionCount};
+    missionsPage.items = {chapterRows, chapters};
 }
 
 /* Takes over a new list, unless the program is writing it just now. */
@@ -206,6 +235,11 @@ void update() {
 } // namespace
 
 char replayStateText[MENU_TEXT];
+bool switchesForYou = true;
+
+void setSwitchesForYou() {
+    ask(MENU_AUTO_SWITCH, switchesForYou ? 1 : 0);
+}
 
 void writeReplayState(TextWriter &out) {
     const uint32_t phase = load(link.phase);
@@ -250,7 +284,7 @@ const Feature replayFeature = {.init = start, .background = update, .frame = sho
 
 Page missionsPage = {
     .title = "Replay a mission",
-    .items = {rows, 1},
+    .items = {chapterRows, 1},
     .opened =
         [](const Page & /*page*/) {
             updateMissions();

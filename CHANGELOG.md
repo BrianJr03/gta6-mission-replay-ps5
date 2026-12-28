@@ -1,5 +1,10 @@
 # Changelog
 
+## 11
+
+- The missions are listed by chapter, in the menu and on the web page.
+- A mission for Lucia while you play as Jason, or the other way around, switches the character first. It can be turned off.
+
 ## 10
 
 The first version in this repository.

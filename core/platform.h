@@ -22,4 +22,8 @@ void notify(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* The file that says what a replay has changed. Both return 0, or -1. A save of 0 bytes removes it. */
 int journal_save(const void *data, size_t len);
 int journal_load(void *data, size_t len);
+
+/* The player's choice whether a replay may switch between Jason and Lucia; it may until they say no. A save returns 0 or -1. */
+int auto_switch_load(void);
+int auto_switch_save(int on);
 #endif

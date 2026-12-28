@@ -47,7 +47,7 @@ int stub_remove(void);
 /* The game runs scripts now. */
 int stub_alive(void);
 
-typedef enum { FN_CONTENT, FN_NODE, FN_MARK, FN_UNMARK, FN_WHO, FN_RELEASE, FN_ICON_ADD, FN_ICON_REMOVE, FN_WAYPOINT, FN_WAYPOINT_OFF, FN_ME, FN_MOVE, FN_CHARACTER, FN_IN_WORLD, FN_BODY, FN_WHERE, FN_LAST_CAR, FN_EXISTS, FN_WRECKED, FN_MODEL, FN_GROUND, FN_LOAD, FN_UNLOAD, FN_CAR, FN_DOOR } GameFunction;
+typedef enum { FN_CONTENT, FN_NODE, FN_MARK, FN_UNMARK, FN_WHO, FN_RELEASE, FN_ICON_ADD, FN_ICON_REMOVE, FN_WAYPOINT, FN_WAYPOINT_OFF, FN_ME, FN_MOVE, FN_CHARACTER, FN_IN_WORLD, FN_BODY, FN_WHERE, FN_LAST_CAR, FN_EXISTS, FN_WRECKED, FN_MODEL, FN_GROUND, FN_LOAD, FN_UNLOAD, FN_CAR, FN_DOOR, FN_PLAY_AS, FN_SWITCHING } GameFunction;
 /* Has the game run it. 0; 1 when it hasn't yet, for example in a pause: the request stays and is run when the game goes
  * on; -1 with last_error(). */
 int game_call(GameFunction fn, const uint64_t *args, uint64_t *result);
@@ -63,6 +63,12 @@ int game_move_player(const float at[3]);
  * not in the world. */
 int game_partner(uint64_t body[2], float at[3], int *found);
 int game_move_body(const uint64_t body[2], const float at[3]);
+/* Has the player go on as the one with this body, game_partner's. *took is 0 when the game says no. */
+int game_play_as(const uint64_t body[2], int *took);
+/* The game is in the middle of a switch of its own. 0 also when that is not known. */
+int game_switching(void);
+/* The game's code around the switch into the log, to look for its switch to someone who is not in the world. */
+void game_log_switch(void);
 /* The car the player drove last. found: it is in the world. */
 typedef struct {
   uint64_t body[2], model;

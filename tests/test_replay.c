@@ -72,6 +72,10 @@ void notify(const char *fmt, ...) {
 int journal_save(const void *d, size_t n) { if (g_disk_broken) return -1; assert(n <= sizeof g_disk); if (n) memcpy(g_disk, d, n); g_disk_len = n; return 0; }
 int journal_load(void *d, size_t n) { if (g_disk_len != n) return -1; memcpy(d, g_disk, n); return 0; }
 
+static int g_auto_off;
+int auto_switch_load(void) { return !g_auto_off; }
+int auto_switch_save(int on) { if (g_disk_broken) return -1; g_auto_off = !on; return 0; }
+
 static int inside(uint64_t a, size_t n) {
   return (a >= LOAD && a + n <= LOAD + IMAGE) || (a >= HEAP && a + n <= HEAP + HEAP_SIZE);
 }
@@ -97,6 +101,8 @@ static const struct { uint32_t at; const char *start; int lock, enter; } CODE[] 
   {0x6BECBA0, "554889e55350837f10004889fb0f8896000000", 0, 0},
   {0x6BF1680, "554889e55350837f10004889fb0f8896000000", 0, 0},
   {0x6CF8D50, "554889e55350837f10004889fb0f8896000000", 0, 0},
+  {0x6B99480, "554889e55350837f10004889fb0f8896000000", 0, 0},
+  {0x6BF0810, "554889e55350837f10004889fb0f8896000000", 0, 0},
   {0x6B8D6E0, "554889e55350837f10004889fb0f8896000000", 0, 0},
   {0x6B8E320, "554889e55350837f10004889fb0f8896000000", 0, 0},
   {0x6B8D780, "554889e55350837f10004889fb0f8896000000", 0, 0},
@@ -255,6 +261,10 @@ static void fn_character(struct ctx *c) { CTX(1); assert(c->slots[0] == (g_playe
 static void fn_in_world(struct ctx *c) { CTX(2); assert(c->slots[0] == 0xCC && c->slots[1] == 0x99); c->result[0] = !g_partner_away; }
 static void fn_body(struct ctx *c) { CTX(2); assert(c->slots[0] == 0xCC && c->slots[1] == 0x99 && !g_partner_away); c->result[0] = 0xBBBB6666; c->result[1] = 0x88; }
 static void fn_where(struct ctx *c) { CTX(3); if (c->slots[0] == 0xCA5) { assert(!g_car_gone); car_at(3, (float *)c->result); return; } assert(c->slots[0] == 0xBBBB6666 && c->slots[1] == 0x88 && c->slots[2] == 1); memcpy(c->result, g_partner_at, 16); }
+/* the switch: how many frames it takes, or that the game says no, or yes and does nothing */
+static int g_switch_frames, g_switch_in, g_switch_no, g_switch_stuck, g_switched_n, g_switching_always;
+static void fn_play_as(struct ctx *c) { CTX(6); assert(c->slots[0] == 0 && c->slots[1] == 0xBBBB6666 && c->slots[2] == 0x88 && !c->slots[3] && !c->slots[4] && !c->slots[5] && !g_partner_away); if (g_switch_no) return; *c->result = 1; g_switched_n++; if (!g_switch_stuck) g_switch_in = g_switch_frames + 1; }
+static void fn_switching(struct ctx *c) { ENTRY(); assert(c->count == 0); *c->result = g_switch_in > 0 || g_switching_always; }
 static void fn_me(struct ctx *c) { ENTRY(); assert(c->count == 0); c->result[0] = 0xAAAA5555; c->result[1] = 0x77; }
 static void fn_move(struct ctx *c) { CTX(8); float at[3], last; memcpy(at, &c->slots[2], 8); memcpy(at + 2, &c->slots[3], 4); memcpy(&last, &c->slots[7], 4);
   if (c->slots[0] == 0xCA5) { car_put(3, MEM64(g_cars_at + 3 * CAR_STRIDE + 0x20), at); return; }
@@ -288,6 +298,7 @@ static uint64_t location_of(const MissionInfo *m) { return MEM64(entry_of(RECORD
 static void frame(void) {
   if (g_paused) return;
   g_frames++;
+  if (g_switch_in > 0 && --g_switch_in == 0) g_played_name = g_played_name == 0x072B3FF4u ? 0xD058819Fu : 0x072B3FF4u;
   for (int i = 0; i < 3; i++) {
     uint32_t (*step)(uint64_t, uint32_t, uint64_t, uint64_t);
     memcpy(&step, (void *)(LOAD + SCRIPT_SLOT), 8);
@@ -342,7 +353,7 @@ static void build(void) {
   g_at_place = 0; g_disk_len = 0; g_played_name = 0x072B3FF4u;
   g_plain = g_hub = g_contact = g_time = g_area = g_lucia = NULL;
   jump_to(0x6A55D70, fn_node); jump_to(0x6A56150, fn_mark); jump_to(0x6A56BA0, fn_unmark); jump_to(0x6CE9260, fn_content);
-  jump_to(0x6B995B0, fn_who); jump_to(0x53E7EC0, fn_release); jump_to(0x6C2D6A0, fn_icon_add); jump_to(0x6C2E620, fn_icon_remove); jump_to(0x6C30D80, fn_way); jump_to(0x6C2F360, fn_way_off); jump_to(0x1040, fn_enter); jump_to(0x254BA0, fn_find); jump_to(0x6B98EB0, fn_me); jump_to(0x6A8B640, fn_move); jump_to(0x6CBAB40, fn_last_car); jump_to(0x6A7EA70, fn_exists); jump_to(0x6A7CD80, fn_wrecked); jump_to(0x6A7D970, fn_model); jump_to(0x6CCE300, fn_ground); jump_to(0x6BECBA0, fn_load); jump_to(0x6BF1680, fn_unload); jump_to(0x6CF8D50, fn_make); jump_to(0x6B8D6E0, fn_character); jump_to(0x6B8E320, fn_in_world); jump_to(0x6B8D780, fn_body); jump_to(0x6a7eb20, fn_where); g_partner_away = 0; g_partner_at[0] = 97; g_partner_at[1] = -184; g_partner_at[2] = 5; jump_to(0x33BD5A0, fn_wake); jump_to(0x23C1F80, fn_layer_off); jump_to(0x23C20A0, fn_layers); jump_to(0x23C0920, fn_causes); jump_to(0x23C0530, fn_open); jump_to(0xFF0, fn_leave); jump_to(SCRIPT_STEP, fn_step);
+  jump_to(0x6B995B0, fn_who); jump_to(0x53E7EC0, fn_release); jump_to(0x6C2D6A0, fn_icon_add); jump_to(0x6C2E620, fn_icon_remove); jump_to(0x6C30D80, fn_way); jump_to(0x6C2F360, fn_way_off); jump_to(0x1040, fn_enter); jump_to(0x254BA0, fn_find); jump_to(0x6B98EB0, fn_me); jump_to(0x6A8B640, fn_move); jump_to(0x6CBAB40, fn_last_car); jump_to(0x6A7EA70, fn_exists); jump_to(0x6A7CD80, fn_wrecked); jump_to(0x6A7D970, fn_model); jump_to(0x6CCE300, fn_ground); jump_to(0x6BECBA0, fn_load); jump_to(0x6BF1680, fn_unload); jump_to(0x6CF8D50, fn_make); jump_to(0x6B99480, fn_play_as); jump_to(0x6BF0810, fn_switching); g_auto_off = g_switch_in = g_switch_no = g_switch_stuck = g_switched_n = g_switching_always = 0; g_switch_frames = 30; session_set_auto_switch(1); jump_to(0x6B8D6E0, fn_character); jump_to(0x6B8E320, fn_in_world); jump_to(0x6B8D780, fn_body); jump_to(0x6a7eb20, fn_where); g_partner_away = 0; g_partner_at[0] = 97; g_partner_at[1] = -184; g_partner_at[2] = 5; jump_to(0x33BD5A0, fn_wake); jump_to(0x23C1F80, fn_layer_off); jump_to(0x23C20A0, fn_layers); jump_to(0x23C0920, fn_causes); jump_to(0x23C0530, fn_open); jump_to(0xFF0, fn_leave); jump_to(SCRIPT_STEP, fn_step);
   MEM64(LOAD + SCRIPT_SLOT) = LOAD + SCRIPT_STEP;
   MEM32(LOAD + HOUR) = 13;
   uint64_t ped = take(0x100); float at[3] = {4, 8, 5}; memcpy((void *)(ped + 0x70), at, 12); *(int16_t *)(ped + 0x7C) = 3; *(int16_t *)(ped + 0x7E) = -6; MEM64(LOAD + PLAYER_PED) = ped; MEM32(ped + 0x50) = 0x3F800000;
@@ -426,7 +437,7 @@ static void want(const MissionInfo *m) { if (session_start(m->key) != 0) { print
 static void refused(const MissionInfo *m, const char *why) {
   uint64_t was = story(); int writes = g_writes;
   assert(session_start(m->key) == -1); assert(strstr(last_error(), why)); assert(session_phase() == PHASE_IDLE && story() == was && !g_disk_len);
-  assert(g_writes - writes <= 6);               /* at most the question who is played */
+  assert(g_writes - writes <= 40);              /* at most the questions who is played and where the other one is */
 }
 static int g_own_way;
 static void back(uint64_t was, const char *what) {
@@ -519,7 +530,7 @@ static void check_menu(void) {
   struct menu_link *menu = menu_comes();
   menu->asked = 7; menu->what = MENU_REPLAY; menu->key = g_plain->key; rounds(30, 1);    /* asked while nobody was there */
   assert(session_phase() == PHASE_IDLE && menu->answered == 7 && !menu->ok && menu->world == 1 && menu->phase == PHASE_IDLE && !strcmp(menu->state, session_text()));
-  for (int i = 0; i < g_mission_count; i++) if (session_offered(&g_missions[i]) == 1) { assert(menu->missions[count].key == g_missions[i].key && !strcmp(menu->missions[count].title, g_missions[i].title)); count++; }
+  for (int i = 0; i < g_mission_count; i++) if (session_offered(&g_missions[i]) == 1) { assert(menu->missions[count].key == g_missions[i].key && menu->missions[count].chapter == g_missions[i].chapter && menu->missions[count].chapter <= 5 && !strcmp(menu->missions[count].title, g_missions[i].title)); count++; }
   assert(count > 50 && menu->count == count && menu->list);
   beat = menu->beat; list = menu->list; rounds(100, 1); assert(menu->beat == beat + 100 && menu->list == list);
   assert(menu_asks(menu, MENU_REPLAY, g_plain->key) && session_mission() == g_plain && !strcmp(menu->mission, g_plain->title) && menu->phase != PHASE_IDLE);
@@ -527,12 +538,29 @@ static void check_menu(void) {
   rounds(100, 1); assert(menu->phase == PHASE_READY && menu->count == count && menu->list == list);
   assert(menu_asks(menu, MENU_CANCEL, 0)); rounds(1500, 1); back(was, "started and cancelled in the menu"); assert(!menu->mission[0] && menu->phase == PHASE_IDLE);
   assert(menu_asks(menu, MENU_DOORS, 0) && strstr(menu->answer, "near you")); assert(menu_asks(menu, MENU_STEP, 0)); assert(menu_asks(menu, MENU_PARTNER, 0)); assert(menu_asks(menu, MENU_CAR, 0));
+  assert(menu->auto_switch == 1 && menu_asks(menu, MENU_AUTO_SWITCH, 0) && !menu->auto_switch && g_auto_off && menu_asks(menu, MENU_AUTO_SWITCH, 1) && menu->auto_switch && !g_auto_off);
   assert(!menu_asks(menu, 99, 0)); g_paused = 1; sleep_ms(500); assert(!menu_asks(menu, MENU_STEP, 0) && strstr(menu->answer, "paused")); g_paused = 0;
   menu->what = MENU_REPLAY; menu->key = g_plain->key; menu->asked++; rounds(1, 0); assert(!menu->ok && menu->answered == menu->asked && !menu->world && !strcmp(menu->answer, "Waiting."));
   menu_link_forget(); list = menu->list; rounds(20, 1); assert(menu->list && menu->list != list && menu->count == count);   /* a newer copy of the program */
   *(uint64_t *)menu = 5; menu_link_forget(); rounds(30, 1); MEM64(LOAD + MENU_LINK_AT) = 0x123456789ull; rounds(30, 1); MEM64(LOAD + MENU_LINK_AT) = 0x5000000000ull; rounds(30, 1);
   MEM64(LOAD + MENU_LINK_AT) = 0; g_menu_at = 0; menu_link_forget();
   puts("ok  the menu in the game: list, replay, cancel, help, answers, an old request, another menu's address");
+}
+
+/* Played as Jason, wanted as Lucia. */
+static void check_switch(void) {
+  uint64_t was = start_game(); float a[3];
+  session_set_auto_switch(0); refused(g_lucia, "Switch to Lucia"); assert(!g_switched_n); session_set_auto_switch(1);
+  assert(engine_player(a) == 0 && g_partner_moved >= 0); g_partner_moved = 0; g_partner_at[0] = a[0] + 3; g_partner_at[1] = a[1]; g_partner_at[2] = a[2];
+  want(g_lucia); assert(session_phase() == PHASE_SWITCHING && g_switched_n == 1 && !g_partner_moved && !g_disk_len && story() == was && session_mission() == g_lucia);
+  assert(session_start(g_plain->key) == -1); assert(run_until(PHASE_READY, 20) && g_played_name == 0xD058819Fu && g_switched_n == 1); play(1); back(was, "switched to Lucia, then played");
+  was = start_game(); g_partner_moved = 0; g_partner_at[0] += 3000; want(g_lucia); assert(g_partner_moved == 1 && g_partner_at[0] == a[0] + 1 && g_partner_at[1] == a[1]); play(1); back(was, "Lucia was far away: brought, then switched");
+  was = start_game(); want(g_lucia); sleep_ms(200); session_tick(); assert(session_cancel() == 0 && session_phase() == PHASE_IDLE && !g_disk_len && story() == was); puts("ok  canceled during the switch");
+  was = start_game(); g_switch_stuck = 1; want(g_lucia); assert(run_until(PHASE_IDLE, 30) && strstr(session_text(), "did not work") && strstr(g_last_note, "did not work") && !g_disk_len && story() == was); puts("ok  a switch that never comes: nothing changed");
+  was = start_game(); g_switching_always = 1; want(g_lucia); play(1); back(was, "a game that never says the switch is over");
+  start_game(); g_switch_no = 1; refused(g_lucia, "does not switch to Lucia right now"); g_switch_no = 0; g_partner_away = 1; refused(g_lucia, "not around"); g_partner_away = 0;
+  g_paused = 1; sleep_ms(500); refused(g_lucia, "paused"); g_paused = 0; sleep_ms(200); g_disk_broken = 1; was = story(); want(g_lucia); assert(run_until(PHASE_IDLE, 30) && strstr(session_text(), "could not be written") && story() == was); g_disk_broken = 0;
+  puts("ok  no switch: the game says no, she is not there, a pause; no file: nothing changed");
 }
 
 int main(int argc, char **argv) {
@@ -572,13 +600,14 @@ int main(int argc, char **argv) {
   was = start_game(); g_no_marker = 1; want(g_plain); run_until(PHASE_READY, 100); assert(g_our_icon); session_begin(); back(was, "no marker, started anew");
   was = start_game(); g_no_marker = 1; want(g_plain); run_until(PHASE_READY, 100); g_no_marker = 0; assert(run_until(PHASE_READY, 20)); sleep_ms(200); assert(!g_our_icon); play(1); back(was, "the marker comes late");
   was = start_game(); want(g_hub); play(1); back(was, "a marker on another node");
+  check_switch();
 
   was = start_game(); MEM8(contact_state(0x9E3779B1u) + 0x12) = 1; sleep_ms(200); was = story(); want(g_contact); assert(run_until(PHASE_READY, 20)); assert(!MEM8(contact_state(0x9E3779B1u) + 0x12));
   play(1); back(was, "a contact who was not available");
 
   start_game(); refused(g_time, "Not right now"); printf("ok  time of day: %s\n", last_error());
   was = story(); MEM32(LOAD + HOUR) = 22; want(g_time); play(1); back(was, "the same at night");
-  start_game(); refused(g_lucia, "Switch to Lucia"); printf("ok  wrong character: %s\n", last_error());
+  start_game(); session_set_auto_switch(0); refused(g_lucia, "Switch to Lucia"); printf("ok  wrong character: %s\n", last_error());
   g_played_name = 0xD058819Fu; sleep_ms(200); was = story(); want(g_lucia); play(1); back(was, "the same as Lucia");
   for (int i = 0; i < g_mission_count; i++) if (g_missions[i].id_hash && g_missions[i].in_engine && !(*flags(g_missions[i].key) & 0x80)) { refused(&g_missions[i], "not finished"); break; }
   for (int i = 0; i < g_mission_count; i++) if (!g_missions[i].in_engine) { refused(&g_missions[i], "not finished"); break; }

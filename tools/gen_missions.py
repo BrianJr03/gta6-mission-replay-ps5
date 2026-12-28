@@ -24,7 +24,9 @@ with open(dst, "w", encoding="utf-8") as out:
         if not own and not re.fullmatch(r"[0-9a-f]{8}", node):
             sys.exit(f"{r['key']}: location nodes {node!r}")
         who = r["character"] if r["character"] in ("Jason", "Lucia") else PLAYED_AS.get(r["key"], "")
+        if not re.fullmatch(r"[0-5]", r["chapter"]):
+            sys.exit(f"{r['key']}: chapter {r['chapter']!r}")
         where = "0, 0, 0" if r["start_pos"] == "-" else ", ".join(f"{float(v)!r}f" for v in r["start_pos"].split(";")[0].split(","))
         out.write(f'  {{"{r["title"]}", 0x{r["key"]}u, "{who}", {{{ident}}}, {digest}ull, {int(in_engine)}, '
-                  f'{"0" if own else "0x" + node}u, {{{where}}}}},\n')
+                  f'{"0" if own else "0x" + node}u, {{{where}}}, {r["chapter"]}}},\n')
     out.write("};\nconst int g_mission_count = sizeof(g_missions) / sizeof(g_missions[0]);\n")

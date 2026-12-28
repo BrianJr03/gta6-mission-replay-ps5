@@ -36,6 +36,7 @@ It is a small, standalone option: only mission replay and a few helpers, without
 | The same with the partner coming along | only tested in a simulated game |
 | Bring my car to me, Give me a car | only tested in a simulated game |
 | The menu in the game, started from the one file | only tested in a simulated game |
+| Switching to Jason or Lucia for a mission | only tested in a simulated game |
 
 `make test` plays all 102 replayable missions through in that simulated game.
 
@@ -62,7 +63,7 @@ the game, and goes on when you close GTA VI and start it again. The page is opti
 ## The menu in the game
 
 The one file has both: once you are in story mode, Mission Replay starts the menu too, in every run of the game. **L1 + R3**
-(press the right stick) opens it. It has the missions, Cancel, and the same help as the page. **Give me a car** makes a new
+(press the right stick) opens it. It has the missions by chapter, Cancel, and the same help as the page. **Give me a car** makes a new
 car or motorcycle and puts you at its wheel, for when yours are impounded and you can't steal one yet.
 
 It is made to run beside Leonida Enhanced, which has to be loaded before GTA VI starts. Leonida uses R3 with D-pad
@@ -71,10 +72,17 @@ beside another menu made with OpenLeonidaMenu, or the original Malice Menu. It s
 the game. Its log is `/data/replay-menu/loader.log`. To leave the menu out, put
 an empty file named `no-menu` into `/data/mission-replay`.
 
+## Jason or Lucia
+
+When a mission needs the one you don't play, Mission Replay switches to them first and then opens it. When they are more than
+10 m away they are brought to you before the switch, so stand on foot with a clear spot in front of you. You stay that character
+after the replay. When they are not in the world at all, for example while the story keeps the two apart, it says so: switch
+in the game then. **Switch character for me**, in the menu and on the page, turns this off.
+
 ## Limits
 
 - Missions the game starts by itself, and 16 entries without a story record, can't be opened again.
-- Some missions are for one character, or for some hours of the day. The page says so.
+- Some missions are only offered at some hours of the day. The page says so.
 - Money and items you earn or lose in a replay stay as they are.
 - The page has no password. Anyone on your network can use it while it runs.
 - Doors the story has locked since are unlocked near a mission's start and in its first minute, and locked again once you

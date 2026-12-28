@@ -81,9 +81,11 @@ tell_text(size_t field, char *told, size_t cap, const char *text) {
 static int
 tell_state(int world, const char *text) {
   const MissionInfo *mission = world ? session_mission() : NULL;
+  uint32_t auto_switch = session_auto_switch() != 0;
   uint32_t numbers[3] = {++g_beat, world != 0, world ? (uint32_t)session_phase() : PHASE_IDLE};
   if (tell_text(offsetof(struct menu_link, state), g_told.state, sizeof(g_told.state), world ? session_text() : text) != 0 ||
-      tell_text(offsetof(struct menu_link, mission), g_told.mission, sizeof(g_told.mission), mission ? mission->title : "") != 0) {
+      tell_text(offsetof(struct menu_link, mission), g_told.mission, sizeof(g_told.mission), mission ? mission->title : "") != 0 ||
+      put(AT(auto_switch), &auto_switch, sizeof(auto_switch)) != 0) {
     return -1;
   }
   return put(AT(beat), numbers, sizeof(numbers));
@@ -104,6 +106,7 @@ tell_missions(void) {
     if (session_offered(m) == 1) {
       now[count].key = m->key;
       now[count].who = m->character[0] == 'J' ? MENU_WHO_JASON : m->character[0] == 'L' ? MENU_WHO_LUCIA : MENU_WHO_EITHER;
+      now[count].chapter = (uint8_t)m->chapter;
       now[count].area = session_needs_area(m) != 0;
       text_set(now[count].title, sizeof(now[count].title), "%s", m->title);
       count++;

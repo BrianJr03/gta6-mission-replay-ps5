@@ -11,6 +11,7 @@ typedef struct {
   int in_engine;                  /* 0: the game has no record for it */
   uint32_t location_node;         /* the node that holds its location, 0 when that is its own */
   float position[3];              /* where its marker is */
+  int chapter;                    /* 1 to 5; 0: in none */
 } MissionInfo;
 
 extern const MissionInfo g_missions[];

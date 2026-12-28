@@ -53,10 +53,15 @@ static const struct {
   [FN_UNLOAD] = {0x6BF1680, 0, 2, NULL, 0, 0},
   [FN_CAR] = {CAR_AT, 0, 1, NULL, 0, 0},
   [FN_DOOR] = {DOOR_AT, 1, 1, NULL, 0, 0},
+  [FN_PLAY_AS] = {0x6B99480, 0, 6, NULL, 0, 0},      /* the player's number, who in two, three switches */
+  [FN_SWITCHING] = {0x6BF0810, 0, 0, NULL, 0, 0},
   [FN_RELEASE] = {0x53E7EC0, 1, 2, "554889e54157415641554154534881ecb80000004c8b25........498b0424", 0, 0},
 };
 
-static int g_icons, g_waypoints, g_doors, g_moves, g_partners, g_cars, g_new_cars;   /* marks on the map can be made, waypoints set, doors unlocked */
+#define SWITCH_CODE 0x6B99230u              /* the player's natives around FN_PLAY_AS */
+#define SWITCH_CODE_END 0x6B995B0u
+
+static int g_icons, g_waypoints, g_doors, g_moves, g_partners, g_cars, g_new_cars, g_switches, g_switch_state;   /* marks on the map can be made, waypoints set, doors unlocked */
 static uint32_t g_beat;
 static uint64_t g_beat_at;
 
@@ -135,6 +140,9 @@ check_icons(void) {
   int character = looks_like_native(FN_CHARACTER), in_world = looks_like_native(FN_IN_WORLD);
   int body = looks_like_native(FN_BODY), where = looks_like_native(FN_WHERE);
   g_partners = character && in_world && body && where;
+  int play_as = looks_like_native(FN_PLAY_AS);
+  g_switches = g_partners && play_as;
+  g_switch_state = looks_like_native(FN_SWITCHING);
   static const GameFunction CARS[] = {FN_LAST_CAR, FN_EXISTS, FN_WRECKED, FN_MODEL, FN_GROUND};
   g_cars = move && where;
   for (size_t i = 0; i < sizeof(CARS) / sizeof(CARS[0]); i++) {
@@ -464,6 +472,45 @@ game_partner(uint64_t body[2], float at[3], int *found) {
   }
   *found = 1;
   return 0;
+}
+
+int
+game_play_as(const uint64_t body[2], int *took) {
+  uint64_t args[6] = {0, body[0], body[1], 0, 0, 0}, yes = 0;
+  *took = 0;
+  if (!g_switches) {
+    set_error("switching between Jason and Lucia is not possible in this copy of the game");
+    return -1;
+  }
+  int asked = game_call(FN_PLAY_AS, args, &yes);
+  *took = asked == 0 && (yes & 1);
+  return asked;
+}
+
+int
+game_switching(void) {
+  uint64_t none = 0, yes = 0;
+  return g_switch_state && game_call(FN_SWITCHING, &none, &yes) == 0 && (yes & 1);
+}
+
+void
+game_log_switch(void) {
+  static int logged;
+  if (logged) {
+    return;
+  }
+  logged = 1;
+  for (uint32_t at = SWITCH_CODE; at < SWITCH_CODE_END; at += 32) {
+    uint8_t code[32];
+    char text[2 * sizeof(code) + 1] = "";
+    if (engine_read(RT(at), code, sizeof(code)) != 0) {
+      return;
+    }
+    for (size_t i = 0; i < sizeof(code); i++) {
+      text_add(text, sizeof(text), "%02x", code[i]);
+    }
+    log_text("switch code %#x: %s", at, text);
+  }
 }
 
 int

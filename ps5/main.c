@@ -38,13 +38,14 @@
 #include "text.h"
 #include "web.h"
 
-#define VERSION "10"
+#define VERSION "11"
 #define LOG_DIR "/data/mission-replay"
 #define LOG_PATH LOG_DIR "/replay.log"
 #define OLD_LOG_PATH LOG_DIR "/replay-before.log"
 #define JOURNAL_PATH LOG_DIR "/replay.state"
 #define JOURNAL_NEW LOG_DIR "/replay.state.new"
 #define NO_MENU_PATH LOG_DIR "/no-menu"        /* a file here: leave the menu in the game out */
+#define NO_SWITCH_PATH LOG_DIR "/no-auto-switch"    /* a file here: the player switches between Jason and Lucia */
 #define PORT 9896
 #define LOADER_PORT 9021                    /* the ELF loader that Payload Manager starts everything with */
 #define MENU_TRIES 3
@@ -136,6 +137,20 @@ journal_load(void *data, size_t len) {
   ssize_t n = read(f, data, len);
   close(f);
   return n == (ssize_t)len ? 0 : -1;
+}
+
+int
+auto_switch_load(void) {
+  return access(NO_SWITCH_PATH, F_OK) != 0;
+}
+
+int
+auto_switch_save(int on) {
+  if (on) {
+    return unlink(NO_SWITCH_PATH) == 0 || access(NO_SWITCH_PATH, F_OK) != 0 ? 0 : -1;
+  }
+  int f = open(NO_SWITCH_PATH, O_WRONLY | O_CREAT, 0666);
+  return f >= 0 && close(f) == 0 ? 0 : -1;
 }
 
 /* --- the game --- */

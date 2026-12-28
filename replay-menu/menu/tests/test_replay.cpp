@@ -34,11 +34,16 @@ void answer(uint32_t ok, const char *text) {
     theLink().answered = theLink().asked;
 }
 
-void giveMissions(int32_t count) {
+void giveMissions(int32_t count, uint8_t chapter = 1) {
     theLink().list = 0;
     for (int32_t i = 0; i < count; i++) {
         menu_mission &mission = theLink().missions[i];
-        mission = {.key = 0x100U + static_cast<uint32_t>(i), .who = static_cast<uint8_t>(i % 3), .area = 0, .unused = {}, .title = {}};
+        mission = {.key = 0x100U + static_cast<uint32_t>(i),
+                   .who = static_cast<uint8_t>(i % 3),
+                   .area = 0,
+                   .chapter = chapter,
+                   .unused = 0,
+                   .title = {}};
         TextWriter(mission.title).append("Mission number ", i);
     }
     theLink().count = static_cast<uint32_t>(count);
@@ -112,6 +117,7 @@ TEST(startsAMission) {
     openMenu();
     CHECK(test::shows("Ready"));
     CHECK(test::choose("Replay a mission"));
+    CHECK(test::choose("Chapter 1: Just Like Paradise"));
     CHECK(test::shows("/102<"));
     CHECK(test::choose("Mission number 101"));
     CHECK_EQUAL(theLink().asked, 1U);
@@ -138,8 +144,9 @@ TEST(asksForEachHelp) {
         const char *label;
         uint32_t what;
     } helps[] = {
-        {"Cancel the replay", MENU_CANCEL},  {"Unlock doors near me", MENU_DOORS}, {"Move me 2 m ahead", MENU_STEP},
-        {"Bring my partner to me", MENU_PARTNER}, {"Bring my car to me", MENU_CAR},
+        {"Cancel the replay", MENU_CANCEL}, {"Unlock doors near me", MENU_DOORS},
+        {"Move me 2 m ahead", MENU_STEP},   {"Bring my partner to me", MENU_PARTNER},
+        {"Bring my car to me", MENU_CAR},
     };
     for (const auto &help : helps) {
         beat(3, "Go to the marker.");
@@ -178,15 +185,72 @@ TEST(leavesTheListAloneWhileItIsOpen) {
     CHECK(test::shows("No missions to show yet"));
     giveMissions(5);
     test::frames(3);
+    CHECK(test::choose("Chapter 1: Just Like Paradise"));
     CHECK(test::shows("Mission number 4"));
     CHECK(test::select("Mission number 4"));
     giveMissions(2);
     test::frames(3);
     CHECK(test::shows("Mission number 4"));
     test::press(buttons::circle);
+    test::press(buttons::circle);
     CHECK(test::choose("Replay a mission"));
+    CHECK(test::choose("Chapter 1: Just Like Paradise"));
     CHECK(!test::shows("Mission number 4"));
     CHECK(test::shows("Mission number 1"));
+}
+
+TEST(sortsTheMissionsByChapter) {
+    start();
+    test::frames(3);
+    beat(0, "Pick a mission.");
+    giveMissions(9);
+    for (int32_t i = 0; i < 9; i++) {
+        constexpr uint8_t chapters[] = {4, 2, 0, 2, 4, 200, 1, 4, 2};
+        theLink().missions[i].chapter = chapters[i];
+    }
+    test::frames(3);
+    openMenu();
+    CHECK(test::choose("Replay a mission"));
+    CHECK(test::shows("Chapter 1: Just Like Paradise"));
+    CHECK(!test::shows("Chapter 3"));
+    CHECK(!test::shows("Chapter 5"));
+    CHECK(test::choose("Chapter 4: Vice City, Baby"));
+    CHECK(test::shows("Mission number 0"));
+    CHECK(test::shows("/3<"));
+    CHECK(!test::shows("Mission number 1"));
+    CHECK(test::choose("Mission number 7"));
+    CHECK_EQUAL(theLink().key, 0x107U);
+    answer(1, "Good.");
+    test::frames(3);
+    test::press(buttons::circle);
+    CHECK(test::choose("Other"));
+    CHECK(test::shows("Mission number 2"));
+    CHECK(test::shows("Mission number 5"));
+}
+
+TEST(asksWhetherToSwitch) {
+    start();
+    test::frames(3);
+    theLink().auto_switch = 1;
+    beat(0, "Pick a mission.");
+    test::frames(3);
+    openMenu();
+    CHECK(test::choose("Switch character for me"));
+    CHECK_EQUAL(theLink().what, static_cast<uint32_t>(MENU_AUTO_SWITCH));
+    CHECK_EQUAL(theLink().key, 0U);
+    theLink().auto_switch = 0;
+    answer(1, "You switch yourself now.");
+    test::frames(3);
+    CHECK(test::choose("Switch character for me"));
+    CHECK_EQUAL(theLink().key, 1U);
+    answer(0, "The choice could not be saved.");
+    test::frames(3);
+    CHECK(test::choose("Switch character for me")); /* still off, as the program says */
+    CHECK_EQUAL(theLink().key, 1U);
+    answer(1, "On.");
+    beat(7, "Switching to Lucia, then the mission opens.");
+    test::frames(3);
+    CHECK(test::shows("Switching"));
 }
 
 TEST(worksInAGameVersionWithoutThePlace) {

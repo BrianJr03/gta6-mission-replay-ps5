@@ -16,6 +16,7 @@ Mission Replay is GPL-3.0-or-later, see [LICENSE](LICENSE). These projects are i
 - [Malice Menu and QoL Enhancements](https://github.com/Bryce4643/Malice-Menu-and-QoL-Enhancements) by Bryce4643 and
   [Leonida Enhanced Edition](https://github.com/lowbit/leonida-enhanced-edition): where things are in 01.003.001. Neither had a
   licence file on 2026-12-28, so nothing was copied from them.
-- [VISE](https://github.com/letilav0/VISE) (MIT): what the waypoint function takes.
+- [VISE](https://github.com/letilav0/VISE) (MIT) and, in it, [ViceHook](https://github.com/0x000NULL/vicehook) (MIT): what the waypoint and character switch
+  functions take, and which chapter a mission is in.
 
 There are no game files in this repository.
