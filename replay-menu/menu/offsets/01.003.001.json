@@ -1,5 +1,7 @@
 {
   "natives": {},
-  "addresses": {},
+  "addresses": {
+    "replay_link": { "address": "0xeae2cb8", "note": "MENU_LINK_AT in menu_link.h: free room after the game's data" }
+  },
   "values": {}
 }

@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mission Replay</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --bg: #f6f5f8; --card: #fff; --ink: #1d1a24; --soft: #655f70; --line: #dcd8e3; --go: #a3195b; }
+@media (prefers-color-scheme: dark) { :root { --bg: #16131b; --card: #211d29; --ink: #f2eff6; --soft: #aaa3b6; --line: #3a3445; --go: #ff7db4; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 system-ui, sans-serif; }
+main { max-width: 640px; margin: 0 auto; padding: 20px 16px 48px; }
+h1 { font-size: 22px; margin: 0 0 12px; }
+#now { position: sticky; top: 0; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+#name { font-weight: 650; }
+#name:empty { display: none; }
+#say { margin: 0; }
+button, input { font: inherit; color: inherit; }
+button { min-height: 44px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible, input:focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
+#cancel { margin-top: 12px; }
+.save { color: var(--soft); margin: 14px 2px; }
+#find { width: 100%; height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); }
+ul { list-style: none; margin: 8px 0 0; padding: 0; }
+li { display: flex; gap: 12px; align-items: center; padding: 10px 2px; border-bottom: 1px solid var(--line); }
+li div { flex: 1; min-width: 0; }
+small { display: block; color: var(--soft); }
+li button { color: var(--go); font-weight: 650; }
+footer { margin-top: 28px; display: flex; gap: 16px; align-items: center; color: var(--soft); }
+a { color: inherit; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+<h1>Mission Replay</h1>
+<section id="now" aria-live="polite">
+<div id="name"></div>
+<p id="say">Connecting to the PS5.</p>
+<button id="cancel" hidden>Cancel and put my story back</button>
+</section>
+<p id="help" hidden><button id="doors">Unlock doors near me</button> <span class="save">Stuck behind a locked door? This unlocks doors within 40 m of you and swings open the nearest ones.</span><br><button id="step">Move me 2 m ahead</button> <span class="save">If the door still won't open, face it up close and press this to go through it. Jason or Lucia comes along when they are within 6 m.</span><br><button id="partner">Bring my partner to me</button> <span class="save">Jason or Lucia left behind? Face a clear spot: they appear 1 m in front of you.</span><br><button id="car">Bring my car to me</button> <span class="save">The car you drove last. Stand outside with 10 m of open road in front of you. It can take 10 seconds.</span></p>
+<div id="pick" hidden>
+<p class="save">Save your game by hand before a replay, and don't save again until this page says your story progress is back.</p>
+<input id="find" type="search" placeholder="Find a mission" aria-label="Find a mission">
+<ul id="list"></ul>
+</div>
+<footer><a href="/log">Log</a><button id="stop">Stop Mission Replay</button></footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let shown = "", busy = false, hold = 0, stopped = false;
+function say(text) { $("say").textContent = text; }
+async function send(path) {
+  if (busy) return;
+  busy = true;
+  try {
+    const got = await (await fetch(path, {method: "POST", headers: {"X-Mission-Replay": "1"}})).json();
+    say(got.text);
+    hold = got.ok && !["/doors", "/step", "/partner", "/car"].includes(path) ? 0 : Date.now() + 8000;
+    if (got.ok && path === "/stop") { stopped = true; $("pick").hidden = true; $("stop").disabled = true; }
+  } catch (e) { say("The PS5 did not answer. Try again."); }
+  busy = false;
+  scrollTo(0, 0);
+}
+function draw(missions) {
+  const want = $("find").value.trim().toLowerCase();
+  const rows = missions.filter(m => m.title.toLowerCase().includes(want)).map(m => {
+    const li = document.createElement("li"), div = document.createElement("div"), b = document.createElement("button");
+    const notes = [m.who ? "Play as " + m.who : "If it gets stuck, try it as the other character", m.area && "you have to go to the place yourself"].filter(Boolean).join(", ");
+    div.textContent = m.title;
+    if (notes) { const s = document.createElement("small"); s.textContent = notes; div.append(s); }
+    b.textContent = "Replay";
+    b.setAttribute("aria-label", "Replay " + m.title);
+    b.onclick = () => send("/replay/" + m.key);
+    li.append(div, b);
+    return li;
+  });
+  if (!rows.length) {
+    const li = document.createElement("li");
+    li.textContent = missions.length ? "No finished mission has that name." : "No finished missions in this story yet.";
+    rows.push(li);
+  }
+  $("list").replaceChildren(...rows);
+}
+let missions = [];
+$("find").oninput = () => draw(missions);
+$("cancel").onclick = () => send("/cancel");
+$("doors").onclick = () => send("/doors");
+$("step").onclick = () => send("/step");
+$("partner").onclick = () => send("/partner");
+$("car").onclick = () => { say("Getting your car."); send("/car"); };
+$("stop").onclick = () => send("/stop");
+async function look() {
+  if (!busy && !stopped) {
+    try {
+      const s = await (await fetch("/state")).json();
+      if (!busy) {
+        const idle = s.phase === "idle";
+        if (Date.now() > hold) say(s.world && !s.alive ? "The game is paused. Go back into the game to go on." : s.text);
+        $("name").textContent = s.mission;
+        $("cancel").hidden = !["opening", "waiting", "ready"].includes(s.phase);
+        $("pick").hidden = !s.world || !idle;
+        $("help").hidden = !s.world;
+        const now = JSON.stringify(s.missions);
+        if (s.world && idle && now !== shown) { shown = now; missions = s.missions; draw(missions); }
+      }
+    } catch (e) { say("The PS5 does not answer. Is Mission Replay still running?"); }
+  }
+  setTimeout(look, 1500);
+}
+look();
+</script>
+</body>
+</html>

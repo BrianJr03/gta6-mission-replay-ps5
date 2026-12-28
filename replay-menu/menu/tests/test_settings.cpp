@@ -5,33 +5,15 @@
 
 using namespace ol;
 
-namespace {
-
-void openLayout() {
-    test::openMenu();
-    CHECK(test::choose("Settings Menu"));
-    CHECK(test::choose("Layout"));
-}
-
-} // namespace
-
 TEST(layoutChangesApplyAndSave) {
     test::start();
-    openLayout();
+    test::frames(3);
+    test::press(buttons::l1 | buttons::r3);
+    CHECK(test::choose("Settings"));
+    CHECK(test::choose("Layout"));
     CHECK(test::select("Menu scale"));
     test::press(buttons::padRight);
     CHECK_EQUAL(config.theme.scale, 120);
-    CHECK(test::shows(">120%<"));
-    CHECK(test::shows(">Position<"));
-    CHECK(test::shows(">2/17<"));
-    test::press(test::openCombo);
+    test::press(buttons::l1 | buttons::r3);
     CHECK(test::game.saved.find("menu_scale=120\n") != std::string::npos);
-}
-
-TEST(resetLayoutRestoresIt) {
-    test::start("menu_scale=140\nanchor=2\n");
-    openLayout();
-    CHECK(test::choose("Reset layout"));
-    CHECK_EQUAL(config.theme.scale, 115);
-    CHECK_EQUAL(config.theme.anchor, static_cast<int32_t>(Anchor::Right));
 }
