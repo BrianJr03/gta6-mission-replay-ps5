@@ -18,7 +18,7 @@ It was made on firmware 14.42, with a backup copy of the game.
 It is a small, standalone option: only mission replay and a few helpers, without a big mod menu and without ps5debug.
 
 - With [Leonida Enhanced Edition](https://github.com/lowbit/leonida-enhanced-edition): made to run beside it. Load Leonida first, before the game starts.
-- With [Malice Menu](https://github.com/Bryce4643/Malice-Menu-and-QoL-Enhancements): not together. Malice has a mission replay of its own, so pick one of the two.
+- With [Malice Menu](https://github.com/Bryce4643/Malice-Menu-and-QoL-Enhancements): only with a build made to run beside other mods, loaded after Mission Replay. Its own mission list stays off then.
 - With other menus made with OpenLeonidaMenu: not together.
 
 ## What you need
@@ -67,7 +67,7 @@ car or motorcycle and puts you at its wheel, for when yours are impounded and yo
 
 It is made to run beside Leonida Enhanced, which has to be loaded before GTA VI starts. Leonida uses R3 with D-pad
 Right, Left and Up, so the menu leaves those alone. Other buttons and the look are under Settings in the menu. Don't run it
-beside another menu made with OpenLeonidaMenu, or Malice Menu. It stays until the game closes; to load a newer one, restart
+beside another menu made with OpenLeonidaMenu, or the original Malice Menu. It stays until the game closes; to load a newer one, restart
 the game. Its log is `/data/replay-menu/loader.log`. To leave the menu out, put
 an empty file named `no-menu` into `/data/mission-replay`.
 
