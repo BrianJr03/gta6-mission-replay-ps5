@@ -1,0 +1,7 @@
+build/
+__pycache__/
+*.o
+mission-replay.elf
+replay-log.txt
+check-log.txt
+.DS_Store
