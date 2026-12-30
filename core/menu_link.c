@@ -6,6 +6,7 @@
 #include "actions.h"
 #include "addresses.h"
 #include "engine.h"
+#include "favorites.h"
 #include "missions.h"
 #include "platform.h"
 #include "session.h"
@@ -16,7 +17,8 @@
 #define AT(field) (g_menu + offsetof(struct menu_link, field))
 
 _Static_assert(sizeof(struct menu_mission) == 56 && offsetof(struct menu_link, answered) == 0x18 &&
-               offsetof(struct menu_link, state) == 0x38 && offsetof(struct menu_link, missions) % 8 == 0, "the menu has the same");
+               offsetof(struct menu_link, state) == 0x40 && offsetof(struct menu_link, missions) % 8 == 0, "the menu has the same");
+_Static_assert((int)LISTED_REPLAY == MENU_CAN_REPLAY && (int)LISTED_UNFINISHED == MENU_NOT_FINISHED && (int)LISTED_CLOSED == MENU_NO_DATA, "the same numbers");
 
 static uint64_t g_menu;                     /* the struct in the game, 0 while there is none */
 static uint64_t g_find_at, g_list_at;
@@ -81,11 +83,11 @@ tell_text(size_t field, char *told, size_t cap, const char *text) {
 static int
 tell_state(int world, const char *text) {
   const MissionInfo *mission = world ? session_mission() : NULL;
-  uint32_t auto_switch = session_auto_switch() != 0;
+  uint32_t choices[2] = {session_auto_switch() != 0, session_unfinished() != 0};
   uint32_t numbers[3] = {++g_beat, world != 0, world ? (uint32_t)session_phase() : PHASE_IDLE};
   if (tell_text(offsetof(struct menu_link, state), g_told.state, sizeof(g_told.state), world ? session_text() : text) != 0 ||
       tell_text(offsetof(struct menu_link, mission), g_told.mission, sizeof(g_told.mission), mission ? mission->title : "") != 0 ||
-      put(AT(auto_switch), &auto_switch, sizeof(auto_switch)) != 0) {
+      put(AT(auto_switch), choices, sizeof(choices)) != 0) {
     return -1;
   }
   return put(AT(beat), numbers, sizeof(numbers));
@@ -94,23 +96,23 @@ tell_state(int world, const char *text) {
 static void
 tell_missions(void) {
   static struct menu_mission now[MENU_MISSIONS];
+  static Listed list[MENU_MISSIONS];
   uint32_t count = 0, none = 0;
-  /* Not during a replay: the one that is open has no done mark then. */
-  if (session_phase() != PHASE_IDLE || clock_ms() < g_list_at) {
+  if (clock_ms() < g_list_at) {
     return;
   }
   g_list_at = clock_ms() + LIST_MS;
   memset(now, 0, sizeof(now));
-  for (int i = 0; i < g_mission_count && count < MENU_MISSIONS; i++) {
-    const MissionInfo *m = &g_missions[i];
-    if (session_offered(m) == 1) {
-      now[count].key = m->key;
-      now[count].who = m->character[0] == 'J' ? MENU_WHO_JASON : m->character[0] == 'L' ? MENU_WHO_LUCIA : MENU_WHO_EITHER;
-      now[count].chapter = (uint8_t)m->chapter;
-      now[count].area = session_needs_area(m) != 0;
-      text_set(now[count].title, sizeof(now[count].title), "%s", m->title);
-      count++;
-    }
+  count = (uint32_t)session_list(list, MENU_MISSIONS);
+  for (uint32_t i = 0; i < count; i++) {
+    const MissionInfo *m = list[i].info;
+    now[i].key = m->key;
+    now[i].who = m->character[0] == 'J' ? MENU_WHO_JASON : m->character[0] == 'L' ? MENU_WHO_LUCIA : MENU_WHO_EITHER;
+    now[i].chapter = (uint8_t)m->chapter;
+    now[i].state = (uint8_t)list[i].state;
+    now[i].marks = (uint8_t)((list[i].state == LISTED_REPLAY && session_needs_area(m) != 0 ? MENU_MARK_AREA : 0) |
+                             (favorites_has(m->key) ? MENU_MARK_FAVORITE : 0));
+    text_set(now[i].title, sizeof(now[i].title), "%s", m->title);
   }
   if (g_told.list && count == g_told.count && memcmp(now, g_told.missions, sizeof(now)) == 0) {
     return;

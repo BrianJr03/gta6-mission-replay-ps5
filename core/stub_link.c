@@ -16,7 +16,8 @@
 #define CAR_MAKE 0x6CF8D50u                 /* what stub/car.c calls */
 #define ICON_STYLE 0x1857A152u             /* the game's hash of "blip_style_objective" */
 
-_Static_assert(sizeof(struct mailbox) <= 0x1C0 && offsetof(struct mailbox, door) == 0xE0, "mailbox");
+#define MAILBOX_ROOM 0x1B8u                 /* MENU_LINK_AT is behind it */
+_Static_assert(sizeof(struct mailbox) <= MAILBOX_ROOM && offsetof(struct mailbox, door) == 0xE0, "mailbox");
 _Static_assert(offsetof(struct mailbox, state) == 0x10 && offsetof(struct mailbox, function) == 0x18 &&
                offsetof(struct mailbox, beat) == 0x20 && offsetof(struct mailbox, args) == 0x28 &&
                offsetof(struct mailbox, context) == 0x40, "stub.S has these offsets");
@@ -216,15 +217,90 @@ beating(unsigned ms) {
   return engine_u32(RT(MAILBOX_AT) + offsetof(struct mailbox, beat), &now) == 0 && now != first;
 }
 
+/* VIModLoader, when it came in through the script slot ("datos"): which of its functions that is, is in the head of its
+ * own block, as in its payload/head.h. It calls on to what is in turn_real, so ours can go in front of it. */
+#define VIMOD_MAGIC 0x54534856u
+#define VIMOD_TURN 424                      /* turn_stub (from the block's start, or an address), then turn_real */
+#define VIMOD_PAGE 0x4000u
+#define VIMOD_CODE_MAX 0x400000u
+
+static int
+is_vimod(uint64_t slot) {
+  uint64_t turn[2];
+  uint32_t magic;
+  if (slot < 0x10000 || slot >> 47 || (slot >= g_base && slot < g_base + 0x10000000u)) {
+    return 0;
+  }
+  for (uint64_t page = slot & ~(uint64_t)(VIMOD_PAGE - 1), back = 0; back < VIMOD_CODE_MAX && page > VIMOD_PAGE;
+       page -= VIMOD_PAGE, back += VIMOD_PAGE) {
+    if (engine_u32(page, &magic) != 0) {
+      return 0;
+    }
+    if (magic == VIMOD_MAGIC) {
+      return engine_read(page + VIMOD_TURN, turn, sizeof(turn)) == 0 && (turn[0] == slot - page || turn[0] == slot) &&
+             turn[1] == RT(SCRIPT_STEP);
+    }
+  }
+  return 0;
+}
+
+/* VIModLoader asks the game for memory with a small piece of code (its payload/borrow.h) and leaves it behind. The build
+ * for beside Leonida has it where our mailbox goes. LEFT when that is all there is, and nothing leads to it any more;
+ * BUSY while the game may still run it. With many mods that is 13 to 16 seconds after the game was opened, or later: the
+ * save can be loaded by then. */
+enum { NOT_VIMOD, LEFT, BUSY };
+#define LEFT_ERRAND 0x80u
+#define LEFT_CODE 0x100u
+#define LEFT_END 0x18Cu
+#define SLEEP_SLOT 0xA346718u
+#define PAD_SLOT 0xA346878u
+
+static int
+errand_of_vimod(const uint8_t *place, size_t len) {
+  static const uint8_t start[20] = {0x55, 0x48, 0x89, 0xe5, 0x50, 0x57, 0x56, 0x52, 0x51, 0x41,
+                                    0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, 0x53, 0x48, 0xbb};
+  uint64_t state, errand, sleeps, pad;
+  if (len < LEFT_END || !all_zero(place, LEFT_ERRAND) || !all_zero(place + LEFT_END, len - LEFT_END) ||
+      memcmp(place + LEFT_CODE, start, sizeof(start)) != 0) {
+    return NOT_VIMOD;
+  }
+  memcpy(&state, place + LEFT_ERRAND, sizeof(state));
+  memcpy(&errand, place + LEFT_CODE + sizeof(start), sizeof(errand));
+  if (state > 3 || errand != RT(MAILBOX_AT) + LEFT_ERRAND) {
+    return NOT_VIMOD;
+  }
+  /* 1: asked for, 2: the game is at it. One that was asked for and never fetched is harmless once nothing leads to it. */
+  return state != 2 && engine_u64(RT(SLEEP_SLOT), &sleeps) == 0 && engine_u64(RT(PAD_SLOT), &pad) == 0 &&
+         sleeps != RT(MAILBOX_AT) + LEFT_CODE && pad != RT(MAILBOX_AT) + LEFT_CODE ? LEFT : BUSY;
+}
+
+int
+stub_wait(int vimod_runs, uint64_t waited_ms) {
+  uint8_t place[MAILBOX_ROOM];
+  uint64_t slot;
+  if (engine_read(RT(MAILBOX_AT), place, sizeof(place)) != 0 || engine_u64(RT(SCRIPT_SLOT), &slot) != 0 ||
+      slot != RT(SCRIPT_STEP)) {
+    return 0;
+  }
+  if (errand_of_vimod(place, sizeof(place)) != NOT_VIMOD) {
+    return waited_ms < BEGUN_WAIT_MS;
+  }
+  return vimod_runs && all_zero(place, sizeof(place)) && waited_ms < BEGIN_WAIT_MS;
+}
+
 int
 stub_install(void) {
   uint8_t code[STUB_ROOM], want[STUB_ROOM] = {0};
+  uint8_t place[MAILBOX_ROOM];
   struct mailbox mb;
   uint64_t slot;
   if (g_stub_len > sizeof(want) || check_functions() != 0 || engine_read(RT(STUB_AT), code, sizeof(code)) != 0 ||
-      engine_read(RT(MAILBOX_AT), &mb, sizeof(mb)) != 0 || engine_u64(RT(SCRIPT_SLOT), &slot) != 0) {
+      engine_read(RT(MAILBOX_AT), place, sizeof(place)) != 0 || engine_u64(RT(SCRIPT_SLOT), &slot) != 0) {
     return -1;
   }
+  memcpy(&mb, place, sizeof(mb));
+  int vimod = slot != RT(SCRIPT_STEP) && slot != RT(STUB_AT) && is_vimod(slot);
+  int left = errand_of_vimod(place, sizeof(place)) == LEFT;
   check_icons();
   check_doors();
   memcpy(want, g_stub, g_stub_len);
@@ -234,11 +310,11 @@ stub_install(void) {
       log_text("the hook is in the game already");
       return 0;
     }
-  } else if (!all_zero(code, sizeof(code)) || !all_zero((const uint8_t *)&mb, sizeof(mb))) {
-    set_error("another mod, or an older Mission Replay, uses the same place in the game. Restart GTA VI");
+  } else if (!all_zero(code, sizeof(code)) || (!left && !all_zero((const uint8_t *)&mb, sizeof(mb)))) {
+    set_error("another mod, or an older GTA Replay, uses the same place in the game. Restart GTA VI");
     return -1;
   }
-  if (slot != RT(SCRIPT_STEP)) {
+  if (slot != RT(SCRIPT_STEP) && !vimod) {
     set_error("another mod already runs scripts in the game (script slot %#llx). Start GTA VI without it",
               (unsigned long long)slot);
     return -1;
@@ -251,7 +327,7 @@ stub_install(void) {
       store_checked(RT(SCRIPT_SLOT), RT(STUB_AT), "the hook") != 0) {
     return -1;
   }
-  log_text("the hook is in");
+  log_text(vimod ? "the hook is in, in front of VIModLoader's" : "the hook is in");
   return 0;
 }
 

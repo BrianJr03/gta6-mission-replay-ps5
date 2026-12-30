@@ -12,10 +12,12 @@
 #include <sys/mman.h>
 #include <time.h>
 
+#include "actions.h"
 #include "addresses.h"
 #include "car.h"
 #include "doors.h"
 #include "engine.h"
+#include "favorites.h"
 #include "menu_link.h"
 #include "missions.h"
 #include "platform.h"
@@ -75,6 +77,12 @@ int journal_load(void *d, size_t n) { if (g_disk_len != n) return -1; memcpy(d, 
 static int g_auto_off;
 int auto_switch_load(void) { return !g_auto_off; }
 int auto_switch_save(int on) { if (g_disk_broken) return -1; g_auto_off = !on; return 0; }
+static int g_unfinished_on, g_favorites_n;
+static uint32_t g_favorites[300];
+int favorites_load(uint32_t *k, int cap) { if (g_disk_broken) return -1; int n = g_favorites_n < cap ? g_favorites_n : cap; memcpy(k, g_favorites, 4 * (size_t)n); return n; }
+int favorites_save(const uint32_t *k, int n) { if (g_disk_broken) return -1; memcpy(g_favorites, k, 4 * (size_t)n); g_favorites_n = n; return 0; }
+int unfinished_load(void) { return g_unfinished_on; }
+int unfinished_save(int on) { if (g_disk_broken) return -1; g_unfinished_on = on; return 0; }
 
 static int inside(uint64_t a, size_t n) {
   return (a >= LOAD && a + n <= LOAD + IMAGE) || (a >= HEAP && a + n <= HEAP + HEAP_SIZE);
@@ -168,6 +176,7 @@ static void drop(uint32_t table, uint32_t size, uint64_t key) {
   uint64_t first = MEM64(LOAD + table + 8), stride = 16ull * (1 + size), group = (e - first) / stride * stride + first;
   MEM8(group + (e - group - 16) / size) = 0xFE;
 }
+static const MissionInfo *side(int i) { return &g_missions[g_known_count + i]; }
 static uint32_t *flags(uint32_t key) { uint64_t e = entry_of(RECORDS, 0xD0, key, 4, 0); return e ? &MEM32(e + 0x18) : NULL; }
 static int enabled(const MissionInfo *m) { return entry_of(ENABLED, 8, m->id_hash, 8, 0) != 0; }
 static uint32_t *status(const MissionInfo *m) { uint64_t e = entry_of(STATUS, 16, m->id_hash, 8, 0); return e ? &MEM32(MEM64(e + 8)) : NULL; }
@@ -277,7 +286,7 @@ static void jump_to(uint32_t at, void *fn) { uint8_t *p = (uint8_t *)(LOAD + at)
 /* --- one frame of the game --- */
 
 static int g_play, g_play_frames, g_play_passes;  /* 1: whoever is at the marker starts it */
-static int g_held_frames;
+static int g_held_frames, g_lingers;             /* lingers: a stranger stays, running, once the mission is over */
 
 static int admitted(const MissionInfo *m) {
   uint64_t def = MEM64(entry_of(DEFS, 16, m->id_hash, 8, 0) + 8);
@@ -326,10 +335,11 @@ static void frame(void) {
       blip_drop(MEM32(where + 0x2C)); MEM32(where + 0x2C) = MEM32(where + 0x38) = 0;
       if (m->location_node) { MEM32(where + 0x2C) = blip_new(1, 2, 3); MEM32(where + 0x38) = m->location_node; }
     }
-    if ((*f & 0x2080) == 0x2080 && !(s && *s)) { if (++g_held_frames > 4) *f |= 4; }
-    if (offered && g_play && !*s) { *s = 1; *f |= 4; g_play_frames = 0; g_play = 0; }
-    else if (s && *s == 1 && ++g_play_frames > 100) {
-      *s = 0; *f &= ~4u;
+    if (!g_lingers && (*f & 0x2080) == 0x2080 && !(s && *s)) { if (++g_held_frames > 4) *f |= 4; }
+    if (offered && g_play && !*s) { *s = 2; *f |= 0x404; g_play_frames = 0; g_play = 0; }
+    else if (s && *s == 2 && ++g_play_frames > 100) {
+      if (g_lingers == 3) g_play_frames = -1000000; else *s = g_lingers != 0;   /* 3: on for good */
+      *f &= g_lingers == 3 ? ~4u : ~0x404u; if (g_lingers == 2) *f |= 4;
       if (g_play_passes) { *f |= 0x80; drop(ENABLED, 8, m->id_hash); }
     }
   }
@@ -405,6 +415,20 @@ static void build(void) {
     if (done && m->character[0] == 'L' && !g_lucia) g_lucia = m;
     MEM32(d + 0x88) = n;
   }
+  /* The strangers: the program has to find all this itself. One has no record, one no definition, one two of them. */
+  for (int i = g_known_count; i < g_mission_count; i++) {
+    const MissionInfo *m = &g_missions[i];
+    int n = 0, way = i - g_known_count;
+    if (way != 1) MEM32(entry_of(RECORDS, 0xD0, m->key, 4, 1) + 0x18) = way == 4 ? 1 : 0x181;
+    if (way != 1 && way != 5) MEM64(entry_of(RECORDS, 0xD0, m->key, 4, 1) + 0x58) = take(0x40);
+    if (way == 5) { uint64_t h = entry_of(RECORDS, 0xD0, g_hub->location_node, 4, 0); MEM32(MEM64(h + 0xA0) + 40 * MEM32(h + 0x9C)++ + 0x20) = m->key; }
+    for (int copy = 0; copy < (way == 2 ? 0 : way == 3 ? 2 : 1); copy++) {
+      uint64_t d = take(0x100), list = take(64), id[2] = {m->key * 0x9E3779B97F4A7C15ull, (uint64_t)copy + 1}; float at[3] = {100.0f + way, -50, 7};
+      MEM64(entry_of(DEFS, 16, engine_id_hash((uint8_t *)id), 8, 1) + 8) = d; memcpy((void *)d, id, 16); MEM32(d + 0x10) = m->key; memcpy((void *)(d + 0x30), at, 12); MEM64(d + 0x80) = list;
+      MEM64(list + 8 * n++) = condition(0xA06AAA0, 0, 0, 0); if (way % 4 == 2) MEM64(list + 8 * n++) = condition(0xA06A820, 0, 0, way % 8 == 2 ? JASON : LUCIA);
+      MEM32(d + 0x88) = n;
+    }
+  }
   assert(g_plain && g_hub && g_contact && g_time && g_area && g_lucia);
 }
 
@@ -454,8 +478,45 @@ static void test_install(void) {
   build();
   g_other_version = 1; assert(stub_install() == -1 && !g_writes); puts("ok  another version: nothing written");
   build(); MEM8(LOAD + STUB_AT + 100) = 1; assert(stub_install() == -1 && !g_writes);
-  build(); MEM8(LOAD + MAILBOX_AT + 0x60) = 1; assert(stub_install() == -1 && !g_writes); puts("ok  place in use: nothing written");
+  build(); MEM8(LOAD + MAILBOX_AT + 0x60) = 1; assert(stub_install() == -1 && !g_writes && !stub_wait(1, 0));
+  build(); assert(!stub_wait(0, 0) && stub_wait(1, 0) && stub_wait(1, BEGIN_WAIT_MS - 1) && !stub_wait(1, BEGIN_WAIT_MS) && !g_writes); puts("ok  place in use: nothing written");
   build(); MEM64(LOAD + SCRIPT_SLOT) = 0x123456789000; assert(stub_install() == -1 && !g_writes); puts("ok  another mod's hook: nothing written");
+  for (int with = 0; with < 10; with++) {         /* VIModLoader on the script slot, as it leaves the game */
+    build();
+    uint64_t block = (take(0x8000) + 0x3FFF) & ~0x3FFFull, fn = block + 0x1240, left = LOAD + MAILBOX_AT + 0x80, code = left + 0x80;
+    static const uint8_t start[20] = {0x55, 0x48, 0x89, 0xe5, 0x50, 0x57, 0x56, 0x52, 0x51, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, 0x53, 0x48, 0xbb};
+    MEM32(block) = 0x54534856; MEM64(block + 424) = 0x1240; MEM64(block + 432) = LOAD + SCRIPT_STEP;
+    uint8_t to[12] = {0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xe0}; void *other = (void *)fn_other_mod; memcpy(to + 2, &other, 8); memcpy((void *)fn, to, 12);
+    g_other_next = LOAD + SCRIPT_STEP;
+    if (with) { MEM64(left) = 3; memset((void *)(left + 8), 0x77, 80); memset((void *)code, 0x66, 140); memcpy((void *)code, start, 20); MEM64(code + 20) = left; }
+    if (with == 2) MEM8(LOAD + MAILBOX_AT + 8) = 1;
+    if (with == 3) MEM64(LOAD + 0xA346718) = code;
+    if (with == 4) MEM64(left) = 2;
+    if (with == 5) MEM8(code + 5) = 1;
+    if (with == 6) MEM64(block + 432) = LOAD + 0x123456;
+    if (with == 7) MEM64(block + 424) = 0x1000;
+    if (with == 8) MEM32(block) = 1;
+    if (with == 9) MEM64(left) = 1;           /* asked for, never fetched */
+    int begun = with == 1 || with == 3 || with == 4 || with >= 6; /* only its code is there, done or not */
+    assert(stub_wait(0, 0) == begun && stub_wait(0, BEGUN_WAIT_MS - 1) == begun && !stub_wait(1, BEGUN_WAIT_MS) && !g_writes);
+    if (with == 3 || with == 4) assert(stub_install() == -1 && !g_writes); /* the game may still be in it */
+    MEM64(LOAD + SCRIPT_SLOT) = fn; assert(!stub_wait(1, 0));
+    if (with > 1 && with != 9) { assert(stub_install() == -1 && !g_writes && MEM64(LOAD + SCRIPT_SLOT) == fn); continue; }
+    assert(stub_install() == 0 && MEM64(LOAD + SCRIPT_SLOT) == LOAD + STUB_AT); sleep_ms(200);
+    assert(stub_alive() || (sleep_ms(50), stub_alive())); assert(stub_install() == 0 && stub_remove() == 0 && MEM64(LOAD + SCRIPT_SLOT) == fn);
+    sleep_ms(200); assert(stub_install() == 0);
+    assert(stub_remove() == 0);
+  }
+  for (int state = 0; state < 4; state++) {      /* it began, never came, and is given up */
+    static const uint8_t start[20] = {0x55, 0x48, 0x89, 0xe5, 0x50, 0x57, 0x56, 0x52, 0x51, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, 0x53, 0x48, 0xbb};
+    build();
+    uint64_t left = LOAD + MAILBOX_AT + 0x80, code = left + 0x80;
+    MEM64(left) = (uint64_t)state; memcpy((void *)code, start, 20); MEM64(code + 20) = left;
+    assert(stub_wait(1, 0) && !stub_wait(1, BEGUN_WAIT_MS));
+    if (state == 2) { assert(stub_install() == -1 && !g_writes); continue; }
+    assert(stub_install() == 0 && MEM64(LOAD + SCRIPT_SLOT) == LOAD + STUB_AT); sleep_ms(200); assert(stub_remove() == 0 && MEM64(LOAD + SCRIPT_SLOT) == LOAD + SCRIPT_STEP);
+  }
+  puts("ok  VIModLoader: in front of it, it is still called, and anything unlike it is refused");
   build(); g_deny_writes = 1; assert(stub_install() == -1 && MEM64(LOAD + SCRIPT_SLOT) == LOAD + SCRIPT_STEP); puts("ok  memory that takes nothing: the hook is not set");
   build(); assert(stub_install() == 0); sleep_ms(200); assert(stub_install() == 0); assert(stub_remove() == 0);
   assert(MEM64(LOAD + SCRIPT_SLOT) == LOAD + SCRIPT_STEP && !memcmp((void *)(LOAD + STUB_AT), zero, STUB_ROOM) && !memcmp((void *)(LOAD + MAILBOX_AT), zero, 0x130));
@@ -530,14 +591,20 @@ static void check_menu(void) {
   struct menu_link *menu = menu_comes();
   menu->asked = 7; menu->what = MENU_REPLAY; menu->key = g_plain->key; rounds(30, 1);    /* asked while nobody was there */
   assert(session_phase() == PHASE_IDLE && menu->answered == 7 && !menu->ok && menu->world == 1 && menu->phase == PHASE_IDLE && !strcmp(menu->state, session_text()));
-  for (int i = 0; i < g_mission_count; i++) if (session_offered(&g_missions[i]) == 1) { assert(menu->missions[count].key == g_missions[i].key && menu->missions[count].chapter == g_missions[i].chapter && menu->missions[count].chapter <= 5 && !strcmp(menu->missions[count].title, g_missions[i].title)); count++; }
+  for (int i = 0; i < g_mission_count; i++) if (session_offered(&g_missions[i]) == 1) { assert(menu->missions[count].key == g_missions[i].key && menu->missions[count].chapter == g_missions[i].chapter && menu->missions[count].chapter <= SIDE && !strcmp(menu->missions[count].title, g_missions[i].title)); count++; }
   assert(count > 50 && menu->count == count && menu->list);
   beat = menu->beat; list = menu->list; rounds(100, 1); assert(menu->beat == beat + 100 && menu->list == list);
   assert(menu_asks(menu, MENU_REPLAY, g_plain->key) && session_mission() == g_plain && !strcmp(menu->mission, g_plain->title) && menu->phase != PHASE_IDLE);
   assert(!menu_asks(menu, MENU_REPLAY, g_plain->key) && !strcmp(menu->answer, last_error()));
+  rounds(100, 1); assert(menu->phase == PHASE_READY && menu->count == count && menu_asks(menu, MENU_UNFINISHED, 1)); rounds(20, 1);     /* in the middle of a replay */
+  { int more = 0, own = 0; for (uint32_t i = 0; i < menu->count; i++) { more += menu->missions[i].state != MENU_CAN_REPLAY; own += menu->missions[i].key == g_plain->key && menu->missions[i].state == MENU_CAN_REPLAY; } assert(more > 10 && menu->count == count + (uint32_t)more && own == 1); }
+  assert(menu_asks(menu, MENU_UNFINISHED, 0)); rounds(20, 1); assert(menu->count == count); list = menu->list;
+  assert(menu_asks(menu, MENU_FAVORITE, g_plain->key)); rounds(2, 1); for (uint32_t i = 0; i < count; i++) assert(!(menu->missions[i].marks & MENU_MARK_FAVORITE) == (menu->missions[i].key != g_plain->key));
+  assert(menu_asks(menu, MENU_NO_FAVORITE, g_plain->key)); rounds(2, 1); for (uint32_t i = 0; i < count; i++) assert(!(menu->missions[i].marks & MENU_MARK_FAVORITE)); list = menu->list;
   rounds(100, 1); assert(menu->phase == PHASE_READY && menu->count == count && menu->list == list);
   assert(menu_asks(menu, MENU_CANCEL, 0)); rounds(1500, 1); back(was, "started and cancelled in the menu"); assert(!menu->mission[0] && menu->phase == PHASE_IDLE);
   assert(menu_asks(menu, MENU_DOORS, 0) && strstr(menu->answer, "near you")); assert(menu_asks(menu, MENU_STEP, 0)); assert(menu_asks(menu, MENU_PARTNER, 0)); assert(menu_asks(menu, MENU_CAR, 0));
+  { uint32_t before = menu->count; assert(!menu->unfinished && menu_asks(menu, MENU_UNFINISHED, 1) && menu->unfinished == 1 && g_unfinished_on); for (int i = 0; i < 100; i++) { sleep_ms(100); session_tick(); menu_link_tick(1, ""); } assert(menu->count > before && menu_asks(menu, MENU_UNFINISHED, 0) && !menu->unfinished); for (int i = 0; i < 100; i++) { sleep_ms(100); session_tick(); menu_link_tick(1, ""); } assert(menu->count == before); }
   assert(menu->auto_switch == 1 && menu_asks(menu, MENU_AUTO_SWITCH, 0) && !menu->auto_switch && g_auto_off && menu_asks(menu, MENU_AUTO_SWITCH, 1) && menu->auto_switch && !g_auto_off);
   assert(!menu_asks(menu, 99, 0)); g_paused = 1; sleep_ms(500); assert(!menu_asks(menu, MENU_STEP, 0) && strstr(menu->answer, "paused")); g_paused = 0;
   menu->what = MENU_REPLAY; menu->key = g_plain->key; menu->asked++; rounds(1, 0); assert(!menu->ok && menu->answered == menu->asked && !menu->world && !strcmp(menu->answer, "Waiting."));
@@ -545,6 +612,110 @@ static void check_menu(void) {
   *(uint64_t *)menu = 5; menu_link_forget(); rounds(30, 1); MEM64(LOAD + MENU_LINK_AT) = 0x123456789ull; rounds(30, 1); MEM64(LOAD + MENU_LINK_AT) = 0x5000000000ull; rounds(30, 1);
   MEM64(LOAD + MENU_LINK_AT) = 0; g_menu_at = 0; menu_link_forget();
   puts("ok  the menu in the game: list, replay, cancel, help, answers, an old request, another menu's address");
+}
+
+static int g_lines[2], g_ended;
+static int tell(void *to, const char *line) { assert(to == &g_ended && line[strlen(line) - 1] == '\n'); g_lines[line[0] == 'R']++; return --g_ended == 0; }
+static void counts(const MissionInfo *m) { if (!status(m)) MEM64(entry_of(STATUS, 16, m->id_hash, 8, 1) + 8) = take(32); *status(m) = 1; }
+/* Strangers and side jobs: only named in our list, the rest comes from the game. */
+static void check_side(void) {
+  uint64_t was = start_game();
+  int more = g_mission_count - g_known_count, there = 0;
+  for (int i = 0; i < more; i++) there += side(i)->id_hash != 0;
+  assert(more > 70 && there == more - 3 && !side(1)->id_hash && !side(2)->id_hash && !side(3)->id_hash);
+  refused(side(1), "no data"); assert(*flags(side(2)->key) & 0x80 && *flags(side(3)->key) & 0x80); for (int i = 2; i < 4; i++) refused(side(i), "no data");
+  refused(side(4), "not finished"); assert(side(4)->id_hash);
+  assert(side(5)->location_node == g_hub->location_node && !side(6)->location_node && !strcmp(side(6)->character, "Lucia") && !strcmp(side(10)->character, "Jason") && !side(7)->character[0]);
+  want(side(7)); assert(run_until(PHASE_READY, 20)); { float at[3]; memcpy(at, (void *)(g_blips + (g_way >> 8) * STRIDE + 0xD0), 12); assert(at[0] == 107 && at[1] == -50); } play(1); back(was, "a stranger's mission");
+  was = start_game(); want(side(5)); play(1); back(was, "a stranger's mission at a place");
+  was = start_game(); want(side(7)); play(1); session_begin(); back(was, "a stranger's mission, started anew in the middle");
+  start_game(); { const MissionInfo *m = side(8); g_last_note[0] = 0;
+    for (int i = 0; i < 50; i++) { counts(m); sleep_ms(20); session_tick(); }
+    assert(!strstr(g_last_note, "still running")); counts(m); assert(session_start(m->key) == -1 && strstr(last_error(), m->title)); counts(m); want(g_plain); assert(session_cancel() == 0); }
+  for (int how = 1; how < 3; how++) {
+    was = start_game(); g_lingers = how; want(side(7)); play(1); assert(run_until(PHASE_RESTORING, 40)); g_lingers = 0; assert(run_until(PHASE_WATCHING, 20) && *flags(side(7)->key) & 0x80); drop(STATUS, 16, side(7)->id_hash); back(was, "passed, but the stranger still counts as running");
+  }
+  was = start_game(); g_lingers = 1; want(g_plain); play(1); assert(run_until(PHASE_RESTORING, 40)); g_lingers = 0; assert(run_until(PHASE_WATCHING, 20)); drop(STATUS, 16, g_plain->id_hash); back(was, "a story mission passed, still ready to be played");
+  was = start_game(); g_lingers = 1; want(g_plain); play(0); sleep_ms(4000); session_tick(); assert(session_phase() == PHASE_PLAYING && session_cancel() == 0); g_lingers = 0; assert(run_until(PHASE_WATCHING, 20)); drop(STATUS, 16, g_plain->id_hash); back(was, "not really on: one cancel is enough");
+  was = start_game(); g_lingers = 3; want(side(7)); play(0); assert(!run_until(PHASE_RESTORING, 200));
+  assert(session_cancel() == -1 && strstr(last_error(), "cancel again")); sleep_ms(300); assert(session_cancel() == -1); sleep_ms(70000); assert(session_cancel() == -1); sleep_ms(2500); assert(session_cancel() == 0 && run_until(PHASE_WATCHING, 20)); g_lingers = 0; drop(STATUS, 16, side(7)->id_hash); back(was, "failed, still counts as running: ended by hand");
+  was = start_game(); g_lingers = 3; want(g_plain); play(1); assert(!run_until(PHASE_RESTORING, 200)); assert(session_cancel() == -1); sleep_ms(2500); assert(session_cancel() == 0 && strstr(g_last_note, "GTA Replay")); g_lingers = 0; assert(run_until(PHASE_WATCHING, 20)); drop(STATUS, 16, g_plain->id_hash); back(was, "a story mission, ended by hand");
+  start_game(); g_lingers = 2; want(side(7)); play(0); sleep_ms(4000); session_tick(); session_cancel(); sleep_ms(2500); assert(session_cancel() == 0 && run_until(PHASE_IDLE, 60) && strstr(session_text(), "has not cleared it away") && !g_disk_len && *flags(side(7)->key) & 0x80 && !(*flags(side(7)->key) & 4)); g_lingers = 0; puts("ok  over, but held and running for good: ended by hand, let go, and said so");
+  start_game(); counts(g_plain); want(g_hub); assert(session_cancel() == 0 && run_until(PHASE_IDLE, 60)); counts(g_plain); *status(g_plain) = 2; assert(session_start(g_hub->key) == -1 && strstr(last_error(), g_plain->title));
+  counts(g_plain); *flags(g_plain->key) |= 0x400; assert(session_start(g_hub->key) == -1);
+  puts("ok  a story mission that is over or only ready does not hold up the others, one that is on does");
+  puts("ok  a stranger who counts as running does not hold up the others");
+  start_game(); g_ended = 1 << 30; assert(missions_tell(tell, &g_ended) == 0 && g_lines[0] >= 100 + more - 2 && g_lines[1] >= 100 + more - 1); g_ended = 3; g_lines[0] = g_lines[1] = 0; assert(missions_tell(tell, &g_ended) == 0 && g_lines[0] == 3);
+  start_game(); want(side(7)); assert(run_until(PHASE_READY, 20)); { uint32_t groups = MEM32(LOAD + DEFS); MEM32(LOAD + DEFS) = 77; assert(missions_find() == -1 && !side(7)->id_hash); session_begin(); assert(session_phase() == PHASE_IDLE && g_disk_len); MEM32(LOAD + DEFS) = groups; session_begin(); assert(side(7)->id_hash && session_phase() == PHASE_RESTORING && run_until(PHASE_IDLE, 60) && !g_disk_len); }
+  puts("ok  tables that can't be read: the replay is put back later");
+  start_game(); for (int i = 0; i < g_known_count; i++) assert(g_missions[i].title && (g_missions[i].chapter != SIDE));
+}
+
+/* The list with every mission in it, and none of the added ones can be started. */
+static int state_in(const Listed *l, int n, const MissionInfo *m) { for (int i = 0; i < n; i++) if (l[i].info == m) return l[i].state; return -1; }
+static void check_unfinished(void) {
+  static Listed few[MENU_MISSIONS], all[MENU_MISSIONS];
+  start_game(); assert(!session_unfinished()); int n = session_list(few, MENU_MISSIONS), added = 0;
+  for (int i = 0; i < n; i++) assert(few[i].state == LISTED_REPLAY && session_offered(few[i].info) == 1);
+  assert(session_set_unfinished(1) == 0 && g_unfinished_on); int m = session_list(all, MENU_MISSIONS); assert(m > n && m < MENU_MISSIONS);
+  for (int i = 0; i < n; i++) assert(state_in(all, m, few[i].info) == LISTED_REPLAY);
+  assert(state_in(all, m, side(4)) == LISTED_UNFINISHED && state_in(all, m, side(1)) != LISTED_REPLAY && state_in(all, m, side(2)) != LISTED_UNFINISHED);
+  for (int i = 0; i < m; i++) { if (all[i].state == LISTED_REPLAY) continue; added++; refused(all[i].info, all[i].state == LISTED_UNFINISHED ? "Not finished yet" : "no data");
+    for (int k = 0; k < m; k++) if (k != i && all[i].info->chapter != SIDE && all[k].state != LISTED_UNFINISHED) assert(strcmp(all[k].info->title, all[i].info->title)); }
+  assert(added == m - n); for (int i = 0; i < g_mission_count; i++) { int there = 0; for (int k = 0; k < m; k++) there |= !strcmp(all[k].info->title, g_missions[i].title); assert(there); }
+  assert(session_list(all, 5) == 5); g_disk_broken = 1; assert(session_set_unfinished(0) == -1); g_disk_broken = 0; assert(session_set_unfinished(0) == 0 && session_list(all, MENU_MISSIONS) == n);
+  printf("ok  every title is in the long list: %d can be replayed, %d more with a warning or refused\n", n, added);
+}
+
+/* An unfinished mission: a warning, then the same as a replay, but passing it counts. */
+static void early(const MissionInfo *m) { assert(session_start(m->key) == -1 && strstr(last_error(), "separate slot") && !g_disk_len); sleep_ms(2500); want(m); }
+static void check_early(void) {
+  const MissionInfo *m = NULL; uint64_t was = start_game();
+  for (int i = 0; i < g_known_count && !m; i++) if (g_missions[i].id_hash && g_missions[i].in_engine && !(*flags(g_missions[i].key) & 0x80) && g_missions[i].character[0] != 'L') m = &g_missions[i];
+  assert(m); refused(m, "Turn on"); session_set_unfinished(1);
+  refused(m, "Not finished yet"); sleep_ms(500); refused(m, "Not finished yet"); sleep_ms(301000); refused(m, "Not finished yet"); sleep_ms(2500); refused(side(4), "Not finished yet"); refused(m, "Not finished yet");
+  puts("ok  not finished: a warning, not by a double press, not after a long time, not for another one");
+  start_game(); uint32_t before = *flags(m->key); was = story();
+  early(m); play(0); assert(strstr(session_text(), "If you quit") && strstr(session_text(), m->title) && strstr(g_last_note, "Playing ") && strstr(g_last_note, m->title)); back(was, "not finished: failed or quit");
+  was = start_game(); early(m); assert(run_until(PHASE_READY, 60) && session_cancel() == 0); back(was, "not finished: canceled");
+  was = start_game(); early(m); play(1); assert(run_until(PHASE_IDLE, 120) && strstr(session_text(), "counts as finished") && strstr(g_last_note, "manual save") && !g_disk_len); sleep_ms(3000);
+  assert(*flags(m->key) == (before | 0x80)); *flags(m->key) = before; assert(story() == was); *flags(m->key) |= 0x80; assert(session_offered(m) == 1); puts("ok  not finished: passed, it counts, everything else is back");
+  was = story(); want(m); play(1); back(was, "and it is replayed like the others");
+  was = start_game(); early(m); play(0); session_begin(); assert(strstr(session_text(), "still running")); back(was, "not finished: started anew in the middle, then failed");
+  was = start_game(); early(m); play(1); while (!(*flags(m->key) & 0x80)) { sleep_ms(20); } session_begin(); assert(run_until(PHASE_IDLE, 60) && strstr(session_text(), "counts as finished") && *flags(m->key) == (before | 0x80)); puts("ok  not finished: started anew after it was passed");
+  start_game(); entry_of(ENABLED, 8, m->id_hash, 8, 1); *flags(m->key) |= 1; *flags(m->key) &= ~0x400u; int ways = g_ways_set; assert(session_start(m->key) == -1 && strstr(last_error(), "open right now") && g_ways_set == ways + 1 && !g_disk_len && session_phase() == PHASE_IDLE); puts("ok  not finished, but open in the story: the way there, no change");
+  start_game(); early(side(4)); play(1); assert(run_until(PHASE_IDLE, 120) && *flags(side(4)->key) & 0x80); puts("ok  a stranger's mission not finished: passed, it counts");
+  start_game(); int n = 0; for (int i = 0; i < g_mission_count; i++) if (g_missions[i].id_hash && g_missions[i].in_engine && !(*flags(g_missions[i].key) & 0x80)) { was = story(); if (session_start(g_missions[i].key) != 0) { sleep_ms(2500); if (session_start(g_missions[i].key)) { printf("%s: %s\n", g_missions[i].title, last_error()); abort(); } } g_at_place = g_missions[i].key; play(0); g_at_place = 0; assert(run_until(PHASE_IDLE, 120)); sleep_ms(3000); assert(story() == was); n++; }
+  printf("ok  %d missions not finished, each started and quit: the story the same after each\n", n); session_set_unfinished(0);
+}
+
+static void check_favorites(void) {
+  const char *said; g_disk_broken = 1; assert(!favorites_has(g_plain->key) && action_do(MENU_FAVORITE, g_plain->key, &said) == -1 && strstr(said, "could not be read")); g_disk_broken = 0;
+  g_favorites[0] = side(7)->key; g_favorites[1] = 0x1234; g_favorites_n = 2; assert(favorites_has(side(7)->key) && !favorites_has(g_plain->key));   /* from an earlier run, with one that is gone */
+  uint64_t was = start_game(); assert(action_do(MENU_FAVORITE, g_plain->key, &said) == 0 && action_do(MENU_FAVORITE, g_plain->key, &said) == 0 && favorites_has(g_plain->key) && g_favorites_n == 3 && g_favorites[2] == g_plain->key && story() == was);
+  assert(action_do(MENU_FAVORITE, 0x99, &said) == -1 && action_do(MENU_NO_FAVORITE, 0x99, &said) == 0 && g_favorites_n == 3);
+  assert(action_do(MENU_NO_FAVORITE, side(7)->key, &said) == 0 && g_favorites_n == 2 && g_favorites[0] == 0x1234 && g_favorites[1] == g_plain->key && !favorites_has(side(7)->key));
+  g_disk_broken = 1; assert(action_do(MENU_NO_FAVORITE, g_plain->key, &said) == -1 && favorites_has(g_plain->key) && action_do(MENU_FAVORITE, g_hub->key, &said) == -1 && !favorites_has(g_hub->key)); g_disk_broken = 0;
+  assert(action_do(MENU_NO_FAVORITE, g_plain->key, &said) == 0 && g_favorites_n == 1); puts("ok  favorites: kept, taken out, unknown ones left alone, a file that fails");
+}
+
+/* Random events: definitions of one class, some allowed now. */
+static uint64_t event(int i, float x, float y, int on) {
+  uint64_t d = take(0x100), id[2] = {0xE0E0E0E000ull + (uint64_t)i, 9}, hash = engine_id_hash((uint8_t *)id); float at[3] = {x, y, 3};
+  MEM64(entry_of(DEFS, 16, hash, 8, 1) + 8) = d; memcpy((void *)d, id, 16); MEM32(d + 0x10) = 0x7000u + (uint32_t)i; MEM32(d + 0x1C) = 0x042879F4; memcpy((void *)(d + 0x30), at, 12);
+  if (on) entry_of(ENABLED, 8, hash, 8, 1);
+  return hash;
+}
+static int way_at(float x) { float at[3]; assert(g_way); memcpy(at, (void *)(g_blips + (g_way >> 8) * STRIDE + 0xD0), 12); return at[0] == x; }
+static void check_events(void) {
+  uint64_t was = start_game(); const char *said;
+  assert(action_do(MENU_EVENT, 0, &said) == -1 && strstr(said, "no random event") && !g_way);
+  event(1, 150, -190, 1); event(2, 700, -180, 0); event(3, 900, -180, 1); event(4, 2100, -180, 1); event(5, 0, 0, 1); event(6, 950, -180, 1);   /* the player is at 100 -184 */
+  assert(action_do(MENU_EVENT, 0, &said) == 0 && way_at(900) && strstr(said, "0.8 km") && strstr(said, "the game decides"));
+  assert(action_do(MENU_EVENT, 0, &said) == 0 && way_at(2100)); assert(action_do(MENU_EVENT, 0, &said) == 0 && way_at(900));
+  session_begin(); assert(action_do(MENU_EVENT, 0, &said) == 0 && way_at(900) && story() == was);
+  g_paused = 1; sleep_ms(500); assert(action_do(MENU_EVENT, 0, &said) == -1 && strstr(said, "paused")); g_paused = 0; sleep_ms(200);
+  want(g_plain); assert(action_do(MENU_EVENT, 0, &said) == -1 && strstr(said, "A replay is on")); assert(run_until(PHASE_READY, 20) && session_cancel() == 0); back(was, "random events: the nearest place allowed, then the next; not in a replay");
 }
 
 /* A save made in the middle of a mission. */
@@ -578,7 +749,7 @@ int main(int argc, char **argv) {
   uint64_t was;
   setvbuf(stdout, NULL, _IOLBF, 0);
   assert(mmap((void *)LOAD, IMAGE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE | MAP_NORESERVE, -1, 0) == (void *)LOAD);
-  assert(mmap((void *)HEAP, HEAP_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE | MAP_NORESERVE, -1, 0) == (void *)HEAP);
+  assert(mmap((void *)HEAP, HEAP_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE | MAP_NORESERVE, -1, 0) == (void *)HEAP);
   g_verbose = getenv("VERBOSE") != NULL;
   if (argc > 1) {                               /* the page; the mission is played 20 s after its marker came */
     WebState web = {1, "", "/dev/null"};
@@ -613,6 +784,11 @@ int main(int argc, char **argv) {
   was = start_game(); want(g_hub); play(1); back(was, "a marker on another node");
   check_switch();
   check_loaded();
+  check_side();
+  check_unfinished();
+  check_early();
+  check_favorites();
+  check_events();
 
   was = start_game(); MEM8(contact_state(0x9E3779B1u) + 0x12) = 1; sleep_ms(200); was = story(); want(g_contact); assert(run_until(PHASE_READY, 20)); assert(!MEM8(contact_state(0x9E3779B1u) + 0x12));
   play(1); back(was, "a contact who was not available");
@@ -622,7 +798,7 @@ int main(int argc, char **argv) {
   start_game(); session_set_auto_switch(0); refused(g_lucia, "Switch to Lucia"); printf("ok  wrong character: %s\n", last_error());
   g_played_name = 0xD058819Fu; sleep_ms(200); was = story(); want(g_lucia); play(1); back(was, "the same as Lucia");
   for (int i = 0; i < g_mission_count; i++) if (g_missions[i].id_hash && g_missions[i].in_engine && !(*flags(g_missions[i].key) & 0x80)) { refused(&g_missions[i], "not finished"); break; }
-  for (int i = 0; i < g_mission_count; i++) if (!g_missions[i].in_engine) { refused(&g_missions[i], "not finished"); break; }
+  for (int i = 0; i < g_mission_count; i++) if (!g_missions[i].in_engine) { refused(&g_missions[i], "no data"); break; }
   assert(session_start(0x12345678) == -1); puts("ok  not finished, not replayable, not a mission: refused");
 
   was = start_game(); want(g_area); assert(run_until(PHASE_WAITING, 20)); assert(!run_until(PHASE_READY, 200) && session_phase() == PHASE_WAITING); assert(strstr(session_text(), "only there"));

@@ -4,4 +4,5 @@ __pycache__/
 mission-replay.elf
 replay-log.txt
 check-log.txt
+story-list.txt
 .DS_Store

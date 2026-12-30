@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mission Replay</title>
+<title>GTA Replay</title>
 <link rel="icon" href="data:,">
 <style>
 :root { color-scheme: light dark; --bg: #f6f5f8; --card: #fff; --ink: #1d1a24; --soft: #655f70; --line: #dcd8e3; --go: #a3195b; }
@@ -31,6 +31,7 @@ h2 { font-size: 17px; margin: 24px 2px 0; }
 label { display: flex; gap: 10px; align-items: center; min-height: 44px; }
 label input { width: 20px; height: 20px; accent-color: var(--go); }
 li button { color: var(--go); font-weight: 650; }
+li .star { padding: 0; width: 44px; flex: none; font-size: 20px; }
 footer { margin-top: 28px; display: flex; gap: 16px; align-items: center; color: var(--soft); }
 a { color: inherit; }
 [hidden] { display: none !important; }
@@ -38,23 +39,25 @@ a { color: inherit; }
 </head>
 <body>
 <main>
-<h1>Mission Replay</h1>
+<h1>GTA Replay</h1>
 <section id="now" aria-live="polite">
 <div id="name"></div>
 <p id="say">Connecting to the PS5.</p>
 <button id="cancel" hidden>Cancel and put my story back</button>
 </section>
-<p id="help" hidden><button id="doors">Unlock doors near me</button> <span class="save">Stuck behind a locked door? This unlocks doors within 40 m of you and swings open the nearest ones.</span><br><button id="step">Move me 2 m ahead</button> <span class="save">If the door still won't open, face it up close and press this to go through it. Jason or Lucia comes along when they are within 6 m.</span><br><button id="partner">Bring my partner to me</button> <span class="save">Jason or Lucia left behind? Face a clear spot: they appear 1 m in front of you.</span><br><button id="car">Bring my car to me</button> <span class="save">The car you drove last. Stand outside with 10 m of open road in front of you. It can take 10 seconds.</span></p>
+<p id="help" hidden><button id="doors">Unlock doors near me</button> <span class="save">Stuck behind a locked door? This unlocks doors within 40 m of you and swings open the nearest ones.</span><br><button id="step">Move me 2 m ahead</button> <span class="save">If the door still won't open, face it up close and press this to go through it. Jason or Lucia comes along when they are within 6 m.</span><br><button id="partner">Bring my partner to me</button> <span class="save">Jason or Lucia left behind? Face a clear spot: they appear 1 m in front of you.</span><br><button id="car">Bring my car to me</button> <span class="save">The car you drove last. Stand outside with 10 m of open road in front of you. It can take 10 seconds.</span><br><button id="event">Waypoint to a random event</button> <span class="save">Sets your waypoint to the nearest place where the game allows one now. The game decides if it happens. Press again for another place.</span></p>
 <div id="pick" hidden>
 <p class="save">Save your game by hand before a replay, and don't save again until this page says your story progress is back.</p>
 <input id="find" type="search" placeholder="Find a mission" aria-label="Find a mission">
 <label><input id="auto" type="checkbox"> Switch to Jason or Lucia for me when a mission needs it</label>
+<label><input id="unfinished" type="checkbox"> Show missions I have not finished (their names can spoil the story)</label>
+<label><input id="only" type="checkbox"> Show only my favorites</label>
 <div id="list"></div>
 </div>
-<footer><a href="/log">Log</a><button id="stop">Stop Mission Replay</button></footer>
+<footer><a href="/log">Log</a><button id="stop">Stop GTA Replay</button></footer>
 </main>
 <script>
-const CHAPTERS = ["Other", "Chapter 1: Just Like Paradise", "Chapter 2: Paradise Lost", "Chapter 3: Tits Ass Drug Money", "Chapter 4: Vice City, Baby", "Chapter 5: Top of the World, Ma"];
+const CHAPTERS = ["Other", "Chapter 1: Just Like Paradise", "Chapter 2: Paradise Lost", "Chapter 3: Tits Ass Drug Money", "Chapter 4: Vice City, Baby", "Chapter 5: Top of the World, Ma", "Strangers and side jobs"];
 const $ = id => document.getElementById(id);
 let shown = "", busy = false, hold = 0, stopped = false;
 function say(text) { $("say").textContent = text; }
@@ -64,7 +67,8 @@ async function send(path) {
   try {
     const got = await (await fetch(path, {method: "POST", headers: {"X-Mission-Replay": "1"}})).json();
     say(got.text);
-    hold = got.ok && !["/doors", "/step", "/partner", "/car", "/switch/on", "/switch/off"].includes(path) ? 0 : Date.now() + 8000;
+    if (path === "/cancel" && !got.ok) { hold = Date.now() + 30000; busy = false; scrollTo(0, 0); return; }
+    hold = got.ok && !["/doors", "/step", "/partner", "/car", "/event", "/switch/on", "/switch/off", "/unfinished/on", "/unfinished/off"].includes(path) ? 0 : Date.now() + 8000;
     if (got.ok && path === "/stop") { stopped = true; $("pick").hidden = true; $("stop").disabled = true; }
   } catch (e) { say("The PS5 did not answer. Try again."); }
   busy = false;
@@ -74,39 +78,62 @@ function draw(missions) {
   const want = $("find").value.trim().toLowerCase();
   const row = m => {
     const li = document.createElement("li"), div = document.createElement("div"), b = document.createElement("button");
-    const notes = [m.who ? "Play as " + m.who : "If it gets stuck, try it as the other character", m.area && "you have to go to the place yourself"].filter(Boolean).join(", ");
+    const notes = m.state === 1 ? CHAPTERS[m.chapter] + ". Finishing it early can change your story" : m.state === 2 ? CHAPTERS[m.chapter] + ". Can't be replayed: the game has no data to open it with" : [m.who ? "Play as " + m.who : "If it gets stuck, try it as the other character", m.area && "you have to go to the place yourself"].filter(Boolean).join(", ");
     div.textContent = m.title;
     if (notes) { const s = document.createElement("small"); s.textContent = notes; div.append(s); }
-    b.textContent = "Replay";
-    b.setAttribute("aria-label", "Replay " + m.title);
-    b.onclick = () => send("/replay/" + m.key);
-    li.append(div, b);
+    const star = document.createElement("button");
+    star.className = "star";
+    star.textContent = m.favorite ? "\u2605" : "\u2606";
+    star.setAttribute("aria-label", "Favorite: " + m.title);
+    star.setAttribute("aria-pressed", m.favorite);
+    star.onclick = () => favor(m);
+    if (m.state === 2) { li.append(star, div); return li; }
+    b.textContent = m.state ? "Start early" : "Replay";
+    b.setAttribute("aria-label", b.textContent + " " + m.title);
+    b.onclick = async () => { await send("/replay/" + m.key); if (m.state && hold) hold = Date.now() + 60000; };
+    li.append(star, div, b);
     return li;
   };
-  const found = missions.filter(m => m.title.toLowerCase().includes(want)), parts = [];
-  for (const chapter of [1, 2, 3, 4, 5, 0]) {
-    const rows = found.filter(m => m.chapter === chapter).map(row);
+  const found = missions.filter(m => m.title.toLowerCase().includes(want) && (m.favorite || !$("only").checked)), parts = [];
+  for (const [title, test] of [...[1, 2, 3, 4, 5, 6, 0].map(c => [CHAPTERS[c], m => !m.state && m.chapter === c]),
+      ["Unfinished missions", m => m.state === 1], ["No replay", m => m.state === 2]]) {
+    const rows = found.filter(test).map(row);
     if (!rows.length) continue;
     const h2 = document.createElement("h2"), ul = document.createElement("ul");
-    h2.textContent = CHAPTERS[chapter];
+    h2.textContent = title;
     ul.append(...rows);
     parts.push(h2, ul);
   }
   if (!parts.length) {
     const p = document.createElement("p");
-    p.textContent = missions.length ? "No finished mission has that name." : "No finished missions in this story yet.";
+    p.textContent = $("only").checked && !missions.some(m => m.favorite) ? "No favorites yet. Press the star beside a mission." : missions.length ? "No mission in the list has that name." : "No finished missions in this story yet.";
     parts.push(p);
   }
   $("list").replaceChildren(...parts);
 }
 let missions = [];
+/* Without send(): that would scroll away from the list. */
+async function favor(m) {
+  if (busy) return;
+  busy = true;
+  try {
+    const got = await (await fetch("/favorite/" + (m.favorite ? "off/" : "on/") + m.key, {method: "POST", headers: {"X-Mission-Replay": "1"}})).json();
+    if (got.ok) { m.favorite = !m.favorite; shown = JSON.stringify(missions); draw(missions); }
+    say(got.text);
+  } catch (e) { say("The PS5 did not answer. Try again."); }
+  hold = Date.now() + 5000;
+  busy = false;
+}
+$("only").onchange = () => draw(missions);
 $("find").oninput = () => draw(missions);
 $("auto").onchange = () => send("/switch/" + ($("auto").checked ? "on" : "off"));
+$("unfinished").onchange = () => send("/unfinished/" + ($("unfinished").checked ? "on" : "off"));
 $("cancel").onclick = () => send("/cancel");
 $("doors").onclick = () => send("/doors");
 $("step").onclick = () => send("/step");
 $("partner").onclick = () => send("/partner");
 $("car").onclick = () => { say("Getting your car."); send("/car"); };
+$("event").onclick = () => send("/event");
 $("stop").onclick = () => send("/stop");
 async function look() {
   if (!busy && !stopped) {
@@ -117,13 +144,14 @@ async function look() {
         if (Date.now() > hold) say(s.world && !s.alive ? "The game is paused. Go back into the game to go on." : s.text);
         $("name").textContent = s.mission;
         $("auto").checked = s.auto;
-        $("cancel").hidden = !["switching", "opening", "waiting", "ready"].includes(s.phase);
+        $("unfinished").checked = s.unfinished;
+        $("cancel").hidden = !["switching", "opening", "waiting", "ready", "playing"].includes(s.phase);
         $("pick").hidden = !s.world || !idle;
         $("help").hidden = !s.world;
         const now = JSON.stringify(s.missions);
         if (s.world && idle && now !== shown) { shown = now; missions = s.missions; draw(missions); }
       }
-    } catch (e) { say("The PS5 does not answer. Is Mission Replay still running?"); }
+    } catch (e) { say("The PS5 does not answer. Is GTA Replay still running?"); }
   }
   setTimeout(look, 1500);
 }

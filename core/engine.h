@@ -59,6 +59,8 @@ int engine_ahead(float far, float me[3], float to[3]);
 int engine_redirects(uint32_t key, uint32_t *keys, int cap, int *count);
 int engine_enabled(uint64_t content_hash);
 int engine_status(uint64_t content_hash, uint32_t *value);
+/* The start of the same entry, for the log. */
+int engine_status_words(uint64_t content_hash, uint32_t *words, int count);
 /* The content object's conditions; 0 when there is no object for the hash. */
 int engine_content_conditions(uint64_t content_hash, Condition *out, int cap, int *count);
 /* A condition's list (+0x18, count +0x14): 0 and *count entries of entry_size bytes, or -1. */
@@ -67,6 +69,11 @@ int engine_condition_list(uint64_t cond, size_t entry_size, uint8_t *buf, size_t
 int engine_contact_ext(uint32_t key, uint64_t *ext);
 /* Its unavailable (+0x12) and cooldown (+0x13) bytes; 0 when it has no state object. */
 int engine_contact_state(uint32_t key, uint8_t *busy, uint8_t *cooldown);
+/* Every content definition in the game's table: raw is its first DEFINITION_BYTES. each returns 0 to go on. 0 or -1. */
+#define DEFINITION_BYTES 0x90
+int engine_definitions(int (*each)(void *to, uint64_t content_hash, const uint8_t *raw), void *to);
+/* Every story record: key, flags, reason, and the keys that its node gives a location to. */
+int engine_records(int (*each)(void *to, const Record *record, const uint32_t *redirects, int count), void *to);
 /* How many story records have this flag bit, leaving out the record of key except. 0 or -1. */
 int engine_done_records(uint32_t bit, uint32_t except, int *count);
 #endif

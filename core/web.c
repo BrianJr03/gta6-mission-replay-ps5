@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "actions.h"
+#include "favorites.h"
 #include "missions.h"
 #include "platform.h"
 #include "session.h"
@@ -94,27 +95,62 @@ answer_state(int s, const WebState *state) {
   static const char *const NAMES[] = {"idle", "opening", "waiting", "ready", "playing", "restoring", "watching", "switching"};
   size_t cap = sizeof(g_body);
   const MissionInfo *now = state->world ? session_mission() : NULL;
-  text_set(g_body, cap, "{\"world\":%s,\"alive\":%s,\"auto\":%s,\"phase\":\"%s\",\"text\":", state->world ? "true" : "false",
-           state->world && stub_alive() ? "true" : "false", session_auto_switch() ? "true" : "false",
+  text_set(g_body, cap, "{\"world\":%s,\"alive\":%s,\"auto\":%s,\"unfinished\":%s,\"phase\":\"%s\",\"text\":", state->world ? "true" : "false",
+           state->world && stub_alive() ? "true" : "false", session_auto_switch() ? "true" : "false", session_unfinished() ? "true" : "false",
            state->world ? NAMES[session_phase()] : "idle");
   add_string(g_body, cap, state->world ? session_text() : state->text);
   text_add(g_body, cap, ",\"mission\":");
   add_string(g_body, cap, now ? now->title : "");
   text_add(g_body, cap, ",\"missions\":[");
-  int listed = 0;
+  static Listed list[MENU_MISSIONS];
   /* Not during a replay: the one that is open has no done mark then. */
-  for (int i = 0; state->world && !now && i < g_mission_count; i++) {
-    const MissionInfo *m = &g_missions[i];
-    if (session_offered(m) != 1) {
-      continue;
-    }
-    text_add(g_body, cap, "%s{\"key\":\"%08x\",\"who\":\"%s\",\"area\":%s,\"chapter\":%d,\"title\":", listed++ ? "," : "", m->key, m->character,
-             session_needs_area(m) ? "true" : "false", m->chapter);
+  int listed = state->world && !now ? session_list(list, MENU_MISSIONS) : 0;
+  for (int i = 0; i < listed; i++) {
+    const MissionInfo *m = list[i].info;
+    text_add(g_body, cap, "%s{\"key\":\"%08x\",\"who\":\"%s\",\"area\":%s,\"chapter\":%d,\"state\":%d,\"favorite\":%s,\"title\":", i ? "," : "", m->key, m->character,
+             list[i].state == LISTED_REPLAY && session_needs_area(m) ? "true" : "false", m->chapter, list[i].state,
+             favorites_has(m->key) ? "true" : "false");
     add_string(g_body, cap, m->title);
     text_add(g_body, cap, "}");
   }
   text_add(g_body, cap, "]}");
   answer(s, "200 OK", "application/json", g_body, strlen(g_body));
+}
+
+static int
+send_line(void *to, const char *line) {
+  int s = *(int *)to;
+  size_t used = strlen(g_body), len = strlen(line);
+  if (used + len + 1 > sizeof(g_body)) {
+    size_t sent = 0;
+    while (sent < used) {
+      ssize_t n = send(s, g_body + sent, used - sent, 0);
+      if (n <= 0) {
+        return -1;                          /* nobody listens any more */
+      }
+      sent += (size_t)n;
+    }
+    used = 0;
+  }
+  memcpy(g_body + used, line, len + 1);
+  return 0;
+}
+
+/* Everything the game's story tables have, as text. Its length isn't known before, so the end of the connection ends it. */
+static void
+answer_story(int s, const WebState *state) {
+  static const char head[] = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n"
+                             "X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n";
+  if (!state->world || session_phase() != PHASE_IDLE) {
+    const char *text = state->world ? "A replay is on. Finish or cancel it first." : state->text;
+    answer(s, "409 Conflict", "text/plain", text, strlen(text));
+    return;
+  }
+  send_all(s, head, sizeof(head) - 1);
+  text_set(g_body, sizeof(g_body), "GTA Replay story tables 1\n");
+  int bad = missions_tell(send_line, &s);
+  send_line(&s, bad ? "stopped\n" : "end\n");
+  send_all(s, g_body, strlen(g_body));
 }
 
 static void
@@ -132,14 +168,23 @@ asked_for(const char *path, uint32_t *key) {
   static const struct {
     const char *path;
     uint32_t what;
-  } BUTTONS[] = {{"/cancel", MENU_CANCEL}, {"/doors", MENU_DOORS}, {"/step", MENU_STEP}, {"/partner", MENU_PARTNER}, {"/car", MENU_CAR}};
+  } BUTTONS[] = {{"/cancel", MENU_CANCEL}, {"/doors", MENU_DOORS}, {"/step", MENU_STEP}, {"/partner", MENU_PARTNER}, {"/car", MENU_CAR}, {"/event", MENU_EVENT}};
   if (strncmp(path, "/replay/", 8) == 0) {
     *key = (uint32_t)strtoul(path + 8, NULL, 16);
     return MENU_REPLAY;
   }
+  if (strncmp(path, "/favorite/on/", 13) == 0 || strncmp(path, "/favorite/off/", 14) == 0) {
+    int on = path[11] == 'n';
+    *key = (uint32_t)strtoul(path + (on ? 13 : 14), NULL, 16);
+    return on ? MENU_FAVORITE : MENU_NO_FAVORITE;
+  }
   if (strcmp(path, "/switch/on") == 0 || strcmp(path, "/switch/off") == 0) {
     *key = path[9] == 'n';
     return MENU_AUTO_SWITCH;
+  }
+  if (strcmp(path, "/unfinished/on") == 0 || strcmp(path, "/unfinished/off") == 0) {
+    *key = path[13] == 'n';
+    return MENU_UNFINISHED;
   }
   for (size_t i = 0; i < sizeof(BUTTONS) / sizeof(BUTTONS[0]); i++) {
     if (strcmp(path, BUTTONS[i].path) == 0) {
@@ -237,6 +282,8 @@ handle(int s, const WebState *state) {
     answer_state(s, state);
   } else if (!post && strcmp(path, "/log") == 0) {
     answer_log(s, state->log_path);
+  } else if (!post && strcmp(path, "/story") == 0) {
+    answer_story(s, state);
   } else if (post && (what = asked_for(path, &key)) != 0) {
     const char *said = state->text;
     int bad = !state->world || action_do(what, key, &said) != 0;
@@ -246,7 +293,7 @@ handle(int s, const WebState *state) {
       answer_result(s, 1, "A replay is on. Finish or cancel it first.");
       return 0;
     }
-    text_set(g_body, sizeof(g_body), "{\"ok\":true,\"text\":\"Mission Replay has stopped.\"}");
+    text_set(g_body, sizeof(g_body), "{\"ok\":true,\"text\":\"GTA Replay has stopped.\"}");
     answer(s, "200 OK", "application/json", g_body, strlen(g_body));
     return 1;
   } else {

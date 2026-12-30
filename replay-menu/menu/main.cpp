@@ -15,12 +15,19 @@ constexpr Item items[] = {
     Info("Status", writeReplayState).about(replayStateText).icon(icons::clock),
     Submenu("Replay a mission", missionsPage).icon(icons::raceFlag),
     Action("Cancel the replay", cancelReplay)
-        .about("Ends the replay that is open and puts your story back as it was")
+        .about("Puts your story back. If the mission is over but still counts as playing, choose it twice")
         .icon(icons::cross),
     Toggle("Switch character for me", switchesForYou)
         .onChange(setSwitchesForYou)
         .about("A mission for Lucia while you are Jason, or the other way: switches first, then opens it")
         .icon(icons::people),
+    Toggle("Show unfinished missions", showsUnfinished)
+        .onChange(setShowsUnfinished)
+        .about("Lists every mission, also those you have not finished. Their names can spoil the story")
+        .icon(icons::raceFlag),
+    Action("Waypoint to a random event", findRandomEvent)
+        .about("The nearest place where one can happen now. The game decides if it does. Again for another")
+        .icon(icons::star),
     Section("When you are stuck"),
     Action("Unlock doors near me", unlockDoors)
         .about("Takes the lock off the doors around you, also those the story keeps shut")
@@ -44,7 +51,7 @@ constexpr Item items[] = {
     Submenu("About", aboutPage).icon(icons::starWrench),
 };
 
-constexpr Page mainPage = {.title = "Mission Replay", .items = items};
+constexpr Page mainPage = {.title = "GTA Replay", .items = items};
 
 const Feature *const features[] = {
     &replayFeature,

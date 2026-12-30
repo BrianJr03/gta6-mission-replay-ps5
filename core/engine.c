@@ -285,6 +285,18 @@ engine_status(uint64_t content_hash, uint32_t *value) {
   return 1;
 }
 
+int
+engine_status_words(uint64_t content_hash, uint32_t *words, int count) {
+  uint8_t entry[PTR_ENTRY];
+  uint64_t at;
+  int found = swiss_probe(STATUS_TABLE, content_hash, 8, PTR_BUCKET, PTR_ENTRY, entry, &at);
+  if (found != 1) {
+    return found;
+  }
+  uint64_t ptr = get64(entry + 8);
+  return engine_check_pointer(ptr, "a status entry", 4) == 0 && engine_read(ptr, words, 4 * (size_t)count) == 0 ? 1 : -1;
+}
+
 /* The pointer stored after key in a {key, ptr} table found by the probe; 0 when absent. */
 static int
 pointer_entry(uint32_t table, uint64_t key, size_t key_size, const char *what, uint64_t *ptr) {
@@ -523,6 +535,64 @@ engine_done_records(uint32_t bit, uint32_t except, int *count) {
     for (int slot = 0; slot < GROUP; slot++) {
       const uint8_t *record = raw + GROUP + slot * MISSION_RECORD;
       *count += !(raw[slot] & CTRL_FREE_BIT) && get32(record) != except && (get32(record + REC_FLAGS) >> bit & 1);
+    }
+  }
+  return 0;
+}
+
+int
+engine_definitions(int (*each)(void *to, uint64_t content_hash, const uint8_t *raw), void *to) {
+  uint32_t buckets;
+  uint64_t ptr;
+  uint8_t bucket[PTR_BUCKET], raw[DEFINITION_BYTES];
+  if (table_header(OBJECT_MAP, &buckets, &ptr) != 0) {
+    return -1;
+  }
+  for (uint32_t b = 0; b < buckets; b++) {
+    if (engine_read(ptr + (uint64_t)b * PTR_BUCKET, bucket, sizeof(bucket)) != 0) {
+      return -1;
+    }
+    for (int slot = 0; slot < GROUP; slot++) {
+      const uint8_t *entry = bucket + GROUP + slot * PTR_ENTRY;
+      uint64_t at = get64(entry + 8);
+      if ((bucket[slot] & CTRL_FREE_BIT) || at < USER_MIN || at >= USER_MAX || (at & 7) ||
+          engine_read(at, raw, sizeof(raw)) != 0 || engine_id_hash(raw) != get64(entry)) {
+        continue;                           /* one that is not what it should be doesn't hide the others */
+      }
+      if (each(to, get64(entry), raw) != 0) {
+        return 0;
+      }
+    }
+  }
+  return 0;
+}
+
+int
+engine_records(int (*each)(void *to, const Record *record, const uint32_t *redirects, int count), void *to) {
+  uint32_t buckets, keys[MAX_REDIRECTS];
+  uint64_t ptr;
+  uint8_t raw[MISSION_BUCKET];
+  if (table_header(MISSION_TABLE, &buckets, &ptr) != 0) {
+    return -1;
+  }
+  for (uint32_t b = 0; b < buckets; b++) {
+    uint64_t at = ptr + (uint64_t)b * MISSION_BUCKET;
+    if (engine_read(at, raw, sizeof(raw)) != 0) {
+      return -1;
+    }
+    for (int slot = 0; slot < GROUP; slot++) {
+      const uint8_t *entry = raw + GROUP + slot * MISSION_RECORD;
+      int count = 0;
+      if (raw[slot] & CTRL_FREE_BIT) {
+        continue;
+      }
+      Record record = {get32(entry), at + (uint64_t)(entry - raw), get32(entry + REC_FLAGS), get32(entry + REC_REASON)};
+      if (get32(entry + NODE_OFFSET + NODE_REDIRECTS + 4) != 0 && engine_redirects(record.key, keys, MAX_REDIRECTS, &count) != 0) {
+        count = 0;
+      }
+      if (each(to, &record, keys, count) != 0) {
+        return 0;
+      }
     }
   }
   return 0;

@@ -26,4 +26,11 @@ int journal_load(void *data, size_t len);
 /* The player's choice whether a replay may switch between Jason and Lucia; it may until they say no. A save returns 0 or -1. */
 int auto_switch_load(void);
 int auto_switch_save(int on);
+/* The same for whether the lists show missions that are not finished; they do not until the player says so. */
+int unfinished_load(void);
+int unfinished_save(int on);
+
+/* The keys of the favorite missions. Load returns how many there are, 0 without a file, -1 when it can't be read. */
+int favorites_load(uint32_t *keys, int cap);
+int favorites_save(const uint32_t *keys, int count);
 #endif

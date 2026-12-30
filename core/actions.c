@@ -2,6 +2,8 @@
 
 #include "car.h"
 #include "doors.h"
+#include "events.h"
+#include "favorites.h"
 #include "platform.h"
 #include "session.h"
 #include "stub_link.h"
@@ -38,6 +40,16 @@ action_do(uint32_t what, uint32_t key, const char **said) {
     *said = asked ? last_error() : key ? "A replay now switches to Jason or Lucia for you." : "You switch between Jason and Lucia yourself now.";
     return asked;
   }
+  if (what == MENU_UNFINISHED) {
+    asked = session_set_unfinished(key != 0);
+    *said = asked ? last_error() : key ? "The lists now show every mission. You can start an unfinished one, but read the warning first." : "The lists now show what you can replay.";
+    return asked;
+  }
+  if (what == MENU_FAVORITE || what == MENU_NO_FAVORITE) {
+    asked = favorites_set(key, what == MENU_FAVORITE);
+    *said = asked ? last_error() : what == MENU_FAVORITE ? "Added to your favorites." : "Taken out of your favorites.";
+    return asked;
+  }
   if (!stub_alive()) {
     *said = PAUSED;
     return -1;
@@ -58,8 +70,12 @@ action_do(uint32_t what, uint32_t key, const char **said) {
     asked = car_bring();
     *said = car_text();
     break;
+  case MENU_EVENT:
+    asked = events_waypoint();
+    *said = events_text();
+    break;
   default:
-    set_error("This Mission Replay does not know that request. Use the menu and the program of the same version.");
+    set_error("This GTA Replay does not know that request. Use the menu and the program of the same version.");
     asked = -1;
   }
   if (asked) {

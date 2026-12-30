@@ -34,8 +34,20 @@ int session_set_auto_switch(int on);
 Phase session_phase(void);
 const MissionInfo *session_mission(void);   /* NULL when idle */
 const char *session_text(void);             /* one line for the player */
+/* Whether the lists show missions that are not finished, too. Off until the player says so. */
+int session_unfinished(void);
+/* 0, or -1 with last_error(). */
+int session_set_unfinished(int on);
+
 /* Finished in this story, and it can be opened again. -1 on a read error. */
 int session_offered(const MissionInfo *info);
+/* What the lists have, in the order of g_missions. */
+enum { LISTED_REPLAY, LISTED_UNFINISHED, LISTED_CLOSED };   /* the second: only when asked for twice; the last: the game has nothing to open it with */
+typedef struct {
+  const MissionInfo *info;
+  int state;
+} Listed;
+int session_list(Listed *out, int cap);
 /* The game offers it only to someone already there. */
 int session_needs_area(const MissionInfo *info);
 #endif

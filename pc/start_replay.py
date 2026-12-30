@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Sends Mission Replay to a PS5 on your network, starts it and opens its page in your browser.
+"""Sends GTA Replay to a PS5 on your network, starts it and opens its page in your browser.
 
     python start_replay.py 192.168.1.50         send, start, open the page
     python start_replay.py 192.168.1.50 --log   save its log as replay-log.txt next to this script
+    python start_replay.py 192.168.1.50 --story save what the game's story tables have, as story-list.txt
 
 Needs Python 3.8 or newer and nothing else. Keep mission-replay.elf in the same folder as this script.
 You need the script only to put it on the PS5 and for the log: from then on, start it in Payload Manager.
@@ -58,21 +59,22 @@ def by_loader(ip, elf):
         return None
 
 
-def page(ip, path="/state", post=False):
-    """What Mission Replay answers, or None."""
+def page(ip, path="/state", post=False, wait=8):
+    """What GTA Replay answers, or None."""
     request = urllib.request.Request(f"http://{ip}:{PORT}{path}", data=b"" if post else None,
                                      headers={"X-Mission-Replay": "1"})
     try:
-        with DIRECT.open(request, timeout=8) as answer:
+        with DIRECT.open(request, timeout=wait) as answer:
             return answer.read()
     except OSError:
         return None
 
 
 def main():
-    ask = argparse.ArgumentParser(description="Start Mission Replay on the PS5, or save its log.")
+    ask = argparse.ArgumentParser(description="Start GTA Replay on the PS5, or save its log.")
     ask.add_argument("ip", nargs="?", help="the PS5's address (Settings > Network > View Connection Status)")
-    ask.add_argument("--log", action="store_true", help="save the log of the Mission Replay that is running")
+    ask.add_argument("--log", action="store_true", help="save the log of the GTA Replay that is running")
+    ask.add_argument("--story", action="store_true", help="save the list of everything in the game's story tables")
     ask.add_argument("--no-browser", action="store_true", help="only print the page's address")
     args = ask.parse_args()
     ip = (args.ip or input("PS5 IP address: ")).strip()
@@ -84,11 +86,22 @@ def main():
     if args.log:
         log = page(ip, "/log")
         if log is None:
-            sys.exit("Mission Replay is not running there. Start it again and then get the log: it is /data/mission-replay/"
+            sys.exit("GTA Replay is not running there. Start it again and then get the log: it is /data/mission-replay/"
                      "replay-before.log on the PS5 then.")
         out = HERE / "replay-log.txt"
         out.write_bytes(log)
-        print(f"Saved {out}\nAttach that file in the chat.")
+        print(f"Saved {out}")
+        return
+
+    if args.story:
+        story = page(ip, "/story", wait=60)
+        if story is None:
+            sys.exit("No answer. GTA Replay has to be running, with your save loaded and no replay on.")
+        if not story.rstrip().endswith(b"end"):
+            sys.exit("Only a part of the list came. Try again.")
+        out = HERE / "story-list.txt"
+        out.write_bytes(story)
+        print(f"Saved {out}")
         return
 
     elf = HERE / "mission-replay.elf"
@@ -97,7 +110,7 @@ def main():
     if page(ip) is not None:                 # the page has to be the new one's: end a copy that runs already
         said = json.loads(page(ip, "/stop", post=True) or b"{}")
         if said.get("ok") is False:
-            sys.exit(f"Mission Replay is running already. {said.get('text', '')}")
+            sys.exit(f"GTA Replay is running already. {said.get('text', '')}")
         time.sleep(2)
     state = by_manager(ip, elf) or by_loader(ip, elf)
     if state is None:
@@ -107,7 +120,7 @@ def main():
     end = time.monotonic() + (30 if state == "started" else 180)
     while page(ip) is None:
         if time.monotonic() > end:
-            sys.exit("Its page did not come up. Did a Mission Replay notification show on the PS5?")
+            sys.exit("Its page did not come up. Did a GTA Replay notification show on the PS5?")
         time.sleep(1)
     print("In story mode, L1 + R3 opens the menu in the game.")
     address = f"http://{ip}:{PORT}"

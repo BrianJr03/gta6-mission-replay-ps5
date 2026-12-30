@@ -40,9 +40,9 @@ void giveMissions(int32_t count, uint8_t chapter = 1) {
         menu_mission &mission = theLink().missions[i];
         mission = {.key = 0x100U + static_cast<uint32_t>(i),
                    .who = static_cast<uint8_t>(i % 3),
-                   .area = 0,
+                   .marks = 0,
                    .chapter = chapter,
-                   .unused = 0,
+                   .state = MENU_CAN_REPLAY,
                    .title = {}};
         TextWriter(mission.title).append("Mission number ", i);
     }
@@ -214,6 +214,7 @@ TEST(sortsTheMissionsByChapter) {
     CHECK(test::shows("Chapter 1: Just Like Paradise"));
     CHECK(!test::shows("Chapter 3"));
     CHECK(!test::shows("Chapter 5"));
+    CHECK(!test::shows("Unfinished missions"));
     CHECK(test::choose("Chapter 4: Vice City, Baby"));
     CHECK(test::shows("Mission number 0"));
     CHECK(test::shows("/3<"));
@@ -251,6 +252,137 @@ TEST(asksWhetherToSwitch) {
     beat(7, "Switching to Lucia, then the mission opens.");
     test::frames(3);
     CHECK(test::shows("Switching"));
+}
+
+TEST(showsUnfinishedMissionsAndAsksForThem) {
+    start();
+    test::frames(3);
+    beat(0, "Pick a mission.");
+    test::frames(3);
+    openMenu();
+    CHECK(test::choose("Show unfinished missions"));
+    CHECK_EQUAL(theLink().what, static_cast<uint32_t>(MENU_UNFINISHED));
+    CHECK_EQUAL(theLink().key, 1U);
+    giveMissions(4);
+    theLink().missions[3].chapter = 5;
+    theLink().missions[3].state = MENU_NOT_FINISHED;
+    theLink().missions[1].state = MENU_NOT_FINISHED;
+    theLink().missions[2].state = MENU_NO_DATA;
+    theLink().unfinished = 1;
+    answer(1, "The lists now show every mission.");
+    test::frames(3);
+    CHECK(test::choose("Replay a mission"));
+    CHECK(test::choose("Chapter 1: Just Like Paradise"));
+    CHECK(test::shows("Mission number 0"));
+    CHECK(!test::shows("Mission number 1"));
+    CHECK(!test::shows("Mission number 2"));
+    test::press(buttons::circle);
+    CHECK(!test::shows("Chapter 5")); /* nothing finished in it */
+    CHECK(test::choose("Unfinished missions"));
+    CHECK(test::shows("Chapter 1: Just Like Paradise"));
+    CHECK(test::shows("Chapter 5: Top of the World, Ma"));
+    CHECK(test::shows("Mission number 3"));
+    CHECK(!test::shows("Mission number 0"));
+    CHECK(test::shows("No replay"));
+    const uint32_t asked = theLink().asked;
+    test::choose("Mission number 2");
+    CHECK_EQUAL(theLink().asked, asked);
+    CHECK(test::choose("Mission number 1"));
+    CHECK_EQUAL(theLink().asked, asked + 1);
+    CHECK_EQUAL(theLink().key, 0x101U);
+    answer(0, "Not finished yet.");
+    test::frames(3);
+    CHECK(test::choose("Mission number 1"));
+    CHECK_EQUAL(theLink().asked, asked + 2);
+}
+
+TEST(keepsFavoritesByChapter) {
+    start();
+    test::frames(3);
+    beat(0, "Pick a mission.");
+    giveMissions(4);
+    theLink().missions[0].chapter = 2;
+    theLink().missions[1].chapter = 4;
+    theLink().missions[1].marks = MENU_MARK_FAVORITE;
+    theLink().missions[3].state = MENU_NOT_FINISHED;
+    test::frames(3);
+    openMenu();
+    CHECK(test::choose("Replay a mission"));
+    CHECK(test::choose("Favorites"));
+    CHECK(test::shows("Chapter 4: Vice City, Baby"));
+    CHECK(test::shows("Mission number 1"));
+    CHECK(!test::shows("Mission number 0"));
+    test::press(buttons::circle);
+    CHECK(test::choose("Chapter 2: Paradise Lost"));
+    CHECK(test::select("Mission number 0"));
+    test::press(buttons::padRight);
+    CHECK_EQUAL(theLink().what, static_cast<uint32_t>(MENU_FAVORITE));
+    CHECK_EQUAL(theLink().key, 0x100U);
+    CHECK(test::shows("Favorite"));
+    answer(1, "Added to your favorites.");
+    test::frames(3);
+    test::press(buttons::cross); /* still replays */
+    CHECK_EQUAL(theLink().what, static_cast<uint32_t>(MENU_REPLAY));
+    CHECK_EQUAL(theLink().key, 0x100U);
+    answer(1, "Good.");
+    test::frames(3);
+    test::press(buttons::circle);
+    CHECK(test::choose("Favorites"));
+    CHECK(test::shows("Chapter 2: Paradise Lost"));
+    CHECK(test::shows("Mission number 0"));
+    CHECK(test::select("Mission number 1"));
+    test::press(buttons::padLeft);
+    CHECK_EQUAL(theLink().what, static_cast<uint32_t>(MENU_NO_FAVORITE));
+    CHECK_EQUAL(theLink().key, 0x101U);
+    answer(0, "The favorite could not be saved."); /* so it stays */
+    test::frames(3);
+    test::press(buttons::circle);
+    CHECK(test::choose("Favorites"));
+    CHECK(test::shows("Mission number 1"));
+    CHECK(test::select("Mission number 1"));
+    test::press(buttons::padLeft);
+    answer(1, "Taken out of your favorites.");
+    test::frames(3);
+    test::press(buttons::circle);
+    CHECK(test::choose("Favorites"));
+    CHECK(!test::shows("Mission number 1"));
+    CHECK(!test::shows("Chapter 4"));
+}
+
+TEST(saysHowToMarkAFavorite) {
+    start();
+    test::frames(3);
+    beat(0, "Pick a mission.");
+    giveMissions(2);
+    test::frames(3);
+    openMenu();
+    CHECK(test::choose("Replay a mission"));
+    CHECK(test::choose("Favorites"));
+    CHECK(test::shows("No favorites yet"));
+}
+
+TEST(namesTheMissionThatIsPlayed) {
+    start();
+    test::frames(3);
+    std::strcpy(theLink().mission, "Read the Label");
+    beat(4, "Playing Read the Label.");
+    test::frames(3);
+    openMenu();
+    CHECK(test::shows(">Playing Read the Label<"));
+    std::strcpy(theLink().mission, "Hit Payday Loans Store - Southside");
+    beat(4, "Playing.");
+    test::frames(3);
+    CHECK(test::shows(">Playing<"));
+}
+
+TEST(asksForARandomEvent) {
+    start();
+    test::frames(3);
+    beat(0, "Pick a mission.");
+    test::frames(3);
+    openMenu();
+    CHECK(test::choose("Waypoint to a random event"));
+    CHECK_EQUAL(theLink().what, static_cast<uint32_t>(MENU_EVENT));
 }
 
 TEST(worksInAGameVersionWithoutThePlace) {

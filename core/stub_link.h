@@ -40,6 +40,12 @@ struct mailbox {
 extern const uint8_t g_stub[];
 extern const size_t g_stub_len;
 
+/* 1 while VIModLoader may still take the script slot: it does so 20 seconds or more after the game was opened, later with
+ * more mods, and only from the game itself, so it has to be first. `vimod_runs`: it is running, so it may still begin.
+ * After BEGIN_WAIT_MS without a sign of it, or BEGUN_WAIT_MS when it did begin, it is not waited for any more. */
+#define BEGIN_WAIT_MS 60000u
+#define BEGUN_WAIT_MS 180000u
+int stub_wait(int vimod_runs, uint64_t waited_ms);
 /* Puts the stub in, or finds it there. 0, or -1 with last_error(). Nothing is written when anything is unexpected. */
 int stub_install(void);
 /* Takes it out: 0; 1 when another mod hooked in after us, so it stays, doing nothing. -1 on failure. */

@@ -1,6 +1,6 @@
 # Third-party notices
 
-Mission Replay is GPL-3.0-or-later, see [LICENSE](LICENSE). These projects are in it or helped to make it.
+GTA Replay is GPL-3.0-or-later, see [LICENSE](LICENSE). These projects are in it or helped to make it.
 
 ## Code in this repository
 

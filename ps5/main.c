@@ -1,9 +1,10 @@
-/* Mission Replay for GTA VI 01.003.001 on PS5: plays finished story missions again, then puts the story back.
+/* GTA Replay for GTA VI 01.003.001 on PS5: plays finished story missions again, then puts the story back.
  *
  * The missions are picked on a web page that this program serves on port 9896. It waits for the game, checks that it is
  * the version it knows before it writes anything, and goes on until the game closes, "Stop" is pressed on the page, or a
  * newer copy is started. The log is /data/mission-replay/replay.log, also on the page. */
 #include <arpa/inet.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
 #include <net/if.h>
@@ -38,14 +39,19 @@
 #include "text.h"
 #include "web.h"
 
-#define VERSION "12"
+#define VERSION "25"
+#define VIMOD_PORT 7441                     /* VIModLoader has it as long as it runs */
+#define RETRY_FOR_MS 20000                  /* what is in the way may be another mod that is still going in */
 #define LOG_DIR "/data/mission-replay"
 #define LOG_PATH LOG_DIR "/replay.log"
 #define OLD_LOG_PATH LOG_DIR "/replay-before.log"
 #define JOURNAL_PATH LOG_DIR "/replay.state"
 #define JOURNAL_NEW LOG_DIR "/replay.state.new"
+#define FAVORITES_PATH LOG_DIR "/favorites"      /* the keys of the favorite missions, 4 bytes each */
+#define FAVORITES_NEW LOG_DIR "/favorites.new"
 #define NO_MENU_PATH LOG_DIR "/no-menu"        /* a file here: leave the menu in the game out */
 #define NO_SWITCH_PATH LOG_DIR "/no-auto-switch"    /* a file here: the player switches between Jason and Lucia */
+#define UNFINISHED_PATH LOG_DIR "/show-unfinished"    /* a file here: the lists show unfinished missions, too */
 #define PORT 9896
 #define LOADER_PORT 9021                    /* the ELF loader that Payload Manager starts everything with */
 #define MENU_TRIES 3
@@ -112,20 +118,41 @@ notify(const char *fmt, ...) {
   sceKernelSendNotificationRequest(0, &request, sizeof(request), 0);
 }
 
-/* A new file under another name first: a crash leaves the old or the new one, never half of one. */
-int
-journal_save(const void *data, size_t len) {
+/* A new file under another name first: a crash leaves the old or the new one, never half of one. No data: no file. */
+static int
+save_file(const char *path, const char *new_path, const void *data, size_t len) {
   if (len == 0) {
-    return unlink(JOURNAL_PATH) == 0 || access(JOURNAL_PATH, F_OK) != 0 ? 0 : -1;
+    return unlink(path) == 0 || access(path, F_OK) != 0 ? 0 : -1;
   }
-  int f = open(JOURNAL_NEW, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  int f = open(new_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
   if (f < 0) {
     return -1;
   }
   int bad = write(f, data, len) != (ssize_t)len;
   bad |= fsync(f) != 0;
   bad |= close(f) != 0;
-  return bad || rename(JOURNAL_NEW, JOURNAL_PATH) != 0 ? -1 : 0;
+  return bad || rename(new_path, path) != 0 ? -1 : 0;
+}
+
+int
+journal_save(const void *data, size_t len) {
+  return save_file(JOURNAL_PATH, JOURNAL_NEW, data, len);
+}
+
+int
+favorites_save(const uint32_t *keys, int count) {
+  return save_file(FAVORITES_PATH, FAVORITES_NEW, keys, (size_t)count * sizeof(keys[0]));
+}
+
+int
+favorites_load(uint32_t *keys, int cap) {
+  int f = open(FAVORITES_PATH, O_RDONLY);
+  if (f < 0) {
+    return access(FAVORITES_PATH, F_OK) != 0 ? 0 : -1;
+  }
+  ssize_t n = read(f, keys, (size_t)cap * sizeof(keys[0]));
+  close(f);
+  return n < 0 ? -1 : (int)((size_t)n / sizeof(keys[0]));
 }
 
 int
@@ -139,6 +166,16 @@ journal_load(void *data, size_t len) {
   return n == (ssize_t)len ? 0 : -1;
 }
 
+/* A choice is a file that is there or not. */
+static int
+file_there(const char *path, int there) {
+  if (!there) {
+    return unlink(path) == 0 || access(path, F_OK) != 0 ? 0 : -1;
+  }
+  int f = open(path, O_WRONLY | O_CREAT, 0666);
+  return f >= 0 && close(f) == 0 ? 0 : -1;
+}
+
 int
 auto_switch_load(void) {
   return access(NO_SWITCH_PATH, F_OK) != 0;
@@ -146,11 +183,17 @@ auto_switch_load(void) {
 
 int
 auto_switch_save(int on) {
-  if (on) {
-    return unlink(NO_SWITCH_PATH) == 0 || access(NO_SWITCH_PATH, F_OK) != 0 ? 0 : -1;
-  }
-  int f = open(NO_SWITCH_PATH, O_WRONLY | O_CREAT, 0666);
-  return f >= 0 && close(f) == 0 ? 0 : -1;
+  return file_there(NO_SWITCH_PATH, !on);
+}
+
+int
+unfinished_load(void) {
+  return access(UNFINISHED_PATH, F_OK) == 0;
+}
+
+int
+unfinished_save(int on) {
+  return file_there(UNFINISHED_PATH, on);
 }
 
 /* --- the game --- */
@@ -268,11 +311,11 @@ take_the_door(void) {
   uint64_t end = clock_ms() + TAKEOVER_MS;
   while (web_open(PORT) != 0) {
     if (ask_older_copy()) {
-      notify("Mission Replay is running already and has a replay open. Finish or cancel that one first.");
+      notify("GTA Replay is running already and has a replay open. Finish or cancel that one first.");
       return -1;
     }
     if (clock_ms() >= end) {
-      notify("Mission Replay could not start: port %d is in use.", PORT);
+      notify("GTA Replay could not start: port %d is in use.", PORT);
       return -1;
     }
     sleep_ms(500);
@@ -311,9 +354,9 @@ tell_ready(void) {
   char address[INET_ADDRSTRLEN];
   own_address(address);
   if (address[0]) {
-    notify("Mission Replay is ready. On your phone or computer, open http://%s:%d", address, PORT);
+    notify("GTA Replay is ready. On your phone or computer, open http://%s:%d", address, PORT);
   } else {
-    notify("Mission Replay is ready. On your phone or computer, open the PS5's address with :%d behind it.", PORT);
+    notify("GTA Replay is ready. On your phone or computer, open the PS5's address with :%d behind it.", PORT);
   }
 }
 
@@ -344,28 +387,65 @@ start_menu(void) {
   g_menu_next = clock_ms() + MENU_RETRY_MS;
   g_menu_tries = sent == 0 ? MENU_TRIES : g_menu_tries + 1;
   if (sent != 0 && g_menu_tries >= MENU_TRIES) {
-    notify("Mission Replay: the menu in the game could not start. The web page works without it.");
+    notify("GTA Replay: the menu in the game could not start. The web page works without it.");
   }
 }
 
 static Where
 refuse(void) {
   text_set(g_refused, sizeof(g_refused), "Stopped: %s.", last_error());
-  notify("Mission Replay: %s", g_refused);
+  notify("GTA Replay: %s", g_refused);
   g_web.text = g_refused;
   return REFUSED;
 }
 
+static uint64_t g_waits;                    /* since when for VIModLoader, 0: not */
+static uint64_t g_tries;                    /* since when the hook does not go in, 0: not */
+
+/* Its port is taken. Asking for it by a connection would keep VIModLoader busy. */
+static int
+vimod_runs(void) {
+  struct sockaddr_in at = {.sin_family = AF_INET, .sin_port = htons(VIMOD_PORT), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  int s = socket(AF_INET, SOCK_STREAM, 0);
+  int taken = s >= 0 && bind(s, (struct sockaddr *)&at, sizeof(at)) != 0 && errno == EADDRINUSE;
+  if (s >= 0) {
+    close(s);
+  }
+  return taken;
+}
+
 static Where
-enter_world(void) {
+enter_world(uint64_t *seen) {
+  if (stub_wait(vimod_runs(), g_waits ? clock_ms() - g_waits : 0)) {
+    if (!g_waits) {
+      g_waits = clock_ms();
+      log_text("VIModLoader is still loading: waiting for it");
+      g_web.text = "Waiting until VIModLoader is done loading.";
+    }
+    *seen = clock_ms();                       /* and SETTLE_MS more once it is done */
+    return NO_WORLD;
+  }
+  if (g_waits) {
+    log_text("waited %u s for VIModLoader", (unsigned)((clock_ms() - g_waits) / 1000));
+  }
   log_text("in the world: pid %d, base %#llx", (int)g_pid, (unsigned long long)g_base);
   if (target_check(RT(SCRIPT_SLOT)) != 0) {
     set_error("the game's memory can't be written on this console");
     return refuse();
   }
   if (stub_install() != 0) {
-    return refuse();
+    if (!g_tries) {
+      g_tries = clock_ms();
+    }
+    if (clock_ms() - g_tries >= RETRY_FOR_MS) {
+      return refuse();
+    }
+    log_text("not yet: %s", last_error());
+    *seen = clock_ms();
+    return NO_WORLD;
   }
+  g_waits = 0;
+  g_tries = 0;
   g_web.world = 1;
   session_begin();
   tell_ready();
@@ -382,6 +462,8 @@ look(Where now, uint64_t *seen) {
       log_text("the game closed");
     }
     g_base = 0;
+    g_waits = 0;
+    g_tries = 0;
     menu_link_forget();
     g_menu_tries = 0;
     g_menu_next = 0;
@@ -419,7 +501,7 @@ look(Where now, uint64_t *seen) {
     if (!*seen) {
       *seen = clock_ms();
     }
-    return clock_ms() - *seen >= SETTLE_MS ? enter_world() : NO_WORLD;
+    return clock_ms() - *seen >= SETTLE_MS ? enter_world(seen) : NO_WORLD;
   }
   return now;
 }
@@ -437,8 +519,8 @@ main(void) {
   mkdir(LOG_DIR, 0777);
   rename(LOG_PATH, OLD_LOG_PATH);
   g_log = fopen(LOG_PATH, "w");
-  log_text("Mission Replay " VERSION ", firmware %#x", kernel_get_fw_version());
-  notify("Mission Replay: waiting until you are in the world with your save loaded.");
+  log_text("GTA Replay " VERSION ", firmware %#x", kernel_get_fw_version());
+  notify("GTA Replay: waiting until you are in the world with your save loaded.");
   while (!stop) {
     if (clock_ms() >= next) {
       where = look(where, &seen);
@@ -459,6 +541,6 @@ main(void) {
     log_text(left == 0 ? "the hook is out" : left > 0 ? "another mod hooked in after us: the hook stays, doing nothing"
                                                       : "the hook could not be taken out");
   }
-  notify("Mission Replay has stopped.");
+  notify("GTA Replay has stopped.");
   return 0;
 }
