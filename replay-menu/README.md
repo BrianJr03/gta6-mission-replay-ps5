@@ -1,4 +1,4 @@
-> **Mission Replay menu**, a fork of OpenLeonidaMenu 0.5.1 (commit 209a4a3). Only `menu/` differs; `menu/pages/replay/menu_link.h` is the same file as `core/menu_link.h` of Mission Replay. What follows is the original text.
+> **GTA Replay menu**, a fork of OpenLeonidaMenu 0.5.1 (commit 209a4a3). Only `menu/` differs, and in `base/core/src/view.cpp` a page title that is the menu's name is left out below the header picture; `menu/pages/replay/menu_link.h` is the same file as `core/menu_link.h` of GTA Replay. What follows is the original text.
 
 # OpenLeonidaMenu
 

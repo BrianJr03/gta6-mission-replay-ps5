@@ -157,7 +157,10 @@ void fillMenu(View &view, const Navigation &navigation) {
     view.menuOpen = true;
     view.card = isPreviewVisible();
     view.hasPicture = lastPreviewDrawing(view.picture);
-    TextWriter(view.title).append(page.title);
+    /* GTA Replay: the header picture has the menu's name already. */
+    if (!view.theme.showsHeader || !sameText(page.title, version::menuName)) {
+        TextWriter(view.title).append(page.title);
+    }
     TextWriter(view.version).append("v", version::menu);
     TextWriter(view.position).append(pagePosition(page, level.cursor), "/", pagePosition(page, page.items.size() - 1));
 

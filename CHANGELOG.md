@@ -1,5 +1,10 @@
 # Changelog
 
+## 26
+
+- The menu's banner says "GTA Replay". The name is no longer repeated on the line below it, between the version and the row number.
+- The version on that line is the real one now. It had stayed at v12.0.0.
+
 ## 25
 
 - A finished story mission could go on as "Playing", as strangers did before 20, and be offered a second time. Seen with an unfinished one, "Play Nurse". The log of a PS5 shows how the game tells a mission that is on from one that is only ready to start, so the end is noticed for all of them now.

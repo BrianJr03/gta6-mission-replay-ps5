@@ -39,7 +39,7 @@
 #include "text.h"
 #include "web.h"
 
-#define VERSION "25"
+#define VERSION "26"
 #define VIMOD_PORT 7441                     /* VIModLoader has it as long as it runs */
 #define RETRY_FOR_MS 20000                  /* what is in the way may be another mod that is still going in */
 #define LOG_DIR "/data/mission-replay"
