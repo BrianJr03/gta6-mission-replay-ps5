@@ -5,7 +5,14 @@ other mod needed.
 
 ![The GTA Replay menu](docs/menu.png)
 
-*This picture is a drawing of the menu in an earlier version, not a screenshot. The missions are listed by chapter now.*
+*This picture is a drawing of the menu, not a screenshot.*
+
+- Replay finished story missions, strangers and side jobs, listed by chapter.
+- Mark favorites, and list only those.
+- Start missions you have not finished yet, after a warning. Off at first.
+- Switches to Jason or Lucia when a mission needs the other one.
+- Help when you are stuck: doors, your partner, a car.
+- A menu in the game and a page for your phone, both from the one file.
 
 **Only for PPSA38500, version 01.003.001.** It checks the game before it writes anything and refuses any other one.
 It was made on firmware 14.42, with a backup copy of the game.
@@ -54,14 +61,20 @@ Not every mission has been tried on a PS5.
 4. Go to the mission's marker on the map and play. Some missions get no marker until you are at their place: GTA Replay
    puts a mark of its own on the map there. The page also says how far it is and in which direction.
    Your waypoint is set to the start, in place of one you may have set, and is taken off again when the mission starts.
-5. When the mission is over, stay in the game until the page says that your story progress is back.
+5. When it starts, GTA Replay says "Playing" and the mission's name: on the screen, in the menu and on the page.
+6. When the mission is over, stay in the game until the page says that your story progress is back.
 
-Don't save by hand between 3 and 5. **Cancel** on the page puts everything back while the mission has not started.
+Don't save by hand between 3 and 6. **Cancel** on the page puts everything back while the mission has not started.
 If the mission is over but GTA Replay still says that you are playing, press Cancel, wait for the message, and press it again
 within a minute.
 If the PS5 or the program stops in the middle, start it again with the same save loaded: it puts back what was open.
 A save made in the middle of a mission still has that mission running, and nothing can be replayed in it. You get a message
 about that after loading: load your manual save then.
+
+![The page: a replay that is open, missions with favorites, unfinished missions](docs/page.png)
+
+*The page in a browser, with the simulated game behind it: a replay that is open, two favorites in Chapter 1, and the
+unfinished missions.*
 
 ## Only with Payload Manager
 
@@ -72,7 +85,7 @@ the game, and goes on when you close GTA VI and start it again. The page is opti
 ## The menu in the game
 
 The one file has both: once you are in story mode, GTA Replay starts the menu too, in every run of the game. **L1 + R3**
-(press the right stick) opens it. It has the missions by chapter, strangers and side jobs, Cancel, and the same help as the page. **Give me a car** makes a new
+(press the right stick) opens it. It has the missions by chapter, your favorites, strangers and side jobs, Cancel, and the same help as the page. **Give me a car** makes a new
 car or motorcycle and puts you at its wheel, for when yours are impounded and you can't steal one yet.
 
 It is made to run beside Leonida Enhanced, which has to be loaded before GTA VI starts. Leonida uses R3 with D-pad
